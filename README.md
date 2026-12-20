@@ -67,6 +67,8 @@ terraform-aws-agentic-ai-lab/
 ├── scripts/                          # Build, deploy, ingest, test, benchmark, and destroy scripts
 ├── tests/                            # Python unit tests (local tools, retrieval, budget)
 ├── docs/
+│   ├── 02-architecture.md            # Full as-built (P1-P3) & target (P4-P7) architecture
+│   ├── 04-implementation-plan.md     # Phased end-to-end implementation plan
 │   ├── mcp-execution-flow.html       # Interactive 13-step MCP execution flow diagram
 │   ├── 09-knowledge-base.md          # Phase 2 Knowledge Base notes
 │   ├── 10-agent-rag.md               # Agent RAG integration notes
