@@ -16,7 +16,7 @@
 | **Phase 4** | Session & Agent Memory (AgentCore Memory vs. `S3SessionManager`) | **Deployed & Verified** | Live 3-turn continuity, isolation & FinOps comparison passed (see Section 3) |
 | **Phase 5** | AgentCore Runtime vs. Lambda hosting comparison | **Deployed & Verified** | Live cold/warm benchmark & FinOps verdict recorded (see Section 4) |
 | **Phase 6** | Transactional MCP tools (`reserve_ticket`, `cancel_ticket`) + DynamoDB | **Deployed & Verified** | Live confirmation, idempotency, anti-oversell & owner isolation passed (see Section 5) |
-| **Phase 7** | Web & API Layer (Cognito Human Auth, API Gateway JWT, S3/CloudFront) | **Not started** | End-to-end human auth & CORS/OAC hardening |
+| **Phase 7** | Web & API Layer (Cognito Human Auth, API Gateway JWT, S3/CloudFront, Custom Domain + ACM) | **Deployed & Verified** | Live at `https://awsagenticai.mycloudhomelab.click` (`401` unauth / `200` Human JWT passed; see Section 6) |
 | **Phase 8** | FinOps, Benchmarking, Observability & Optional Dynamic Tool Discovery | **Partial** | Controlled benchmark suite, Budgets, alarms |
 
 ---
@@ -225,22 +225,42 @@ Graduate from read-only MCP (`list_attractions`) to safe state-mutating tools (`
 
 ---
 
-## 6. Phase 7 — Web & API Layer (Human Auth + API Gateway + Private Frontend)
+## 6. Phase 7 — Web & API Layer (Human Auth + API Gateway JWT + Custom Domain CloudFront/S3)
 
 ### Objective
-Expose the travel assistant safely to browser users while preserving strict separation between **human identity** and **M2M Gateway identity** (ADR-09).
+Expose FlexLab safely to browser users at **`https://awsagenticai.mycloudhomelab.click`** while enforcing strict separation between **Human Identity** (inbound Cognito User Pool + API Gateway JWT) and **Machine Identity** (outbound Cognito M2M `client_credentials` to AgentCore Gateway) per ADR-09.
+
+### Security Architecture
+- **Inbound Human Auth:** Separate Cognito Human User Pool (`agentic-lab-dev-users`) + public SPA client (no client secret).
+- **Edge JWT Verification & Throttling:** API Gateway HTTP API (`POST /chat`) validates the Cognito JWT signature/audience/expiry *before Lambda runs* (unauthenticated requests rejected with `401`, saving Lambda & Bedrock spend) and enforces rate throttling (`2 req/s`, burst `5`).
+- **Verified `actor_id` Binding:** `src/agent/handler.py` extracts `claims.sub` from `event["requestContext"]["authorizer"]["jwt"]["claims"]["sub"]` and forces `actor_id = sub` — ignoring any `actor_id` sent in the HTTP request body.
+- **Private Frontend Delivery:** Private encrypted S3 bucket (all 4 public blocks enabled) served exclusively through **CloudFront Origin Access Control (OAC)** over HTTPS using a DNS-validated **ACM certificate** (`us-east-1`, `TLSv1.2_2021`) and Route 53 alias record (`awsagenticai.mycloudhomelab.click` in Hosted Zone `Z09846627Y11XD5N543Z`).
+
+### FinOps View of Phase 7
+- **Public ACM Certificate:** **\$0/mo** (free for CloudFront/API Gateway).
+- **Cognito Human User Pool:** Free tier up to 10,000 MAUs (**\$0/mo** in lab).
+- **API Gateway HTTP API (v2):** Pay-per-request (**\$0/mo idle**), ~70% cheaper than REST API v1, with edge `401` + throttling protecting Bedrock costs.
+- **CloudFront + Private S3:** Covered by AWS Free Tier (**\$0/mo** in lab).
 
 ### Proposed Changes
 - **Infrastructure (`terraform/web.tf`):**
-  - **Cognito Human User Pool** (`aws_cognito_user_pool.users`) + SPA app client (PKCE, no client secret).
-  - **API Gateway HTTP API** (`aws_apigatewayv2_api`) with **JWT Authorizer** validating human tokens from `users` pool + throttling limits.
-  - **Private S3 + CloudFront (OAC)** static frontend hosting a lightweight chat UI with citations, tool badges, and latency/token telemetry.
-- **Backend Identity Propagation:**
-  - Extract verified `sub` from API Gateway JWT claims (`event["requestContext"]["authorizer"]["jwt"]["claims"]["sub"]`) and pass as trusted `actor_id` to Memory and write tools.
+  - `aws_cognito_user_pool.users` + `aws_cognito_user_pool_client.spa`
+  - `aws_apigatewayv2_api.chat` + `aws_apigatewayv2_authorizer.cognito` + `aws_apigatewayv2_integration.agent` + `aws_apigatewayv2_route.chat` + `aws_apigatewayv2_stage.default` + `aws_lambda_permission.apigw_agent`
+  - `aws_acm_certificate.frontend` + `aws_route53_record.frontend_cert_validation` + `aws_acm_certificate_validation.frontend`
+  - `aws_s3_bucket.frontend` (private, AES256, OAC bucket policy) + `aws_s3_object.frontend_index` + `aws_s3_object.frontend_config`
+  - `aws_cloudfront_origin_access_control.frontend` + `aws_cloudfront_distribution.frontend` + `aws_route53_record.frontend_a` & `frontend_aaaa`
+- **Backend (`src/agent/handler.py` + `tests/test_apigw_handler.py`):** Support API Gateway HTTP API v2 events with verified `claims.sub` extraction while preserving 100% backward compatibility with direct CLI invokes.
+- **Frontend (`frontend/index.html`):** Self-contained SPA chat UI with Cognito login, grounded answers, tool badges, and live token/latency FinOps telemetry.
 
-### Exit Criteria
-- Unauthenticated API calls return `401`.
-- Authenticated user can chat end-to-end (RAG + MCP + Memory + Reservations) with full tenant isolation.
+### Exit Criteria & Live Verification Results (20 December 2026 — Passed)
+- **Live Frontend URL:** **`https://awsagenticai.mycloudhomelab.click`** (CloudFront `E7Z40629U26BY`, ACM TLS `TLSv1.2_2021`, private S3 OAC `agentic-lab-dev-web-727742746869-us-east-1`, Route 53 `A` + `AAAA` in `Z09846627Y11XD5N543Z`).
+- **Live API URL:** `https://1wmf452rn4.execute-api.us-east-1.amazonaws.com` (`POST /chat`, throttling `2 req/s`, burst `5`).
+- **Human User Pool:** `us-east-1_9TavwDT0j` (strictly separate from M2M pool `us-east-1_FupcwAC6L`).
+- **Unit tests:** **31/31 passed** (`./scripts/test.sh`); **Live test script:** `./scripts/test-phase7-web.sh`.
+- **Live E2E Checks Passed:**
+  1. `GET https://awsagenticai.mycloudhomelab.click/` → HTTP **`200`** over valid ACM TLS + `/config.json` served cleanly.
+  2. Unauthenticated `POST /chat` → HTTP **`401`** blocked at API Gateway edge (zero Lambda/Bedrock cost).
+  3. Authenticated `POST /chat` with Human Cognito JWT → HTTP **`200`**, verified `claims.sub` bound as `actor_id` for AgentCore Memory, called AgentCore Gateway MCP (`attractions___list_attractions`), and returned live DynamoDB inventory (`2` cycles, `2,803` tokens).
 
 ---
 
