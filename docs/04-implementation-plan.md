@@ -14,7 +14,7 @@
 | **Phase 2** | Bedrock KB (`H1WDG5T5IU`) + S3 Vectors + `retrieve_knowledge` | **Deployed** | Full positive/negative/injection RAG regression |
 | **Phase 3** | AgentCore Gateway (`READY`) + Cognito M2M + SSM + `attractions` Lambda + MCP integration in `handler.py` | **Deployed** | Clean `terraform plan` drift check + E2E MCP/auth regression |
 | **Phase 4** | Session & Agent Memory (AgentCore Memory vs. `S3SessionManager`) | **Deployed & Verified** | Live 3-turn continuity, isolation & FinOps comparison passed (see Section 3) |
-| **Phase 5** | AgentCore Runtime vs. Lambda hosting comparison | **Not started** | Parity test & latency/ops comparison |
+| **Phase 5** | AgentCore Runtime vs. Lambda hosting comparison | **Deployed & Verified** | Live cold/warm benchmark & FinOps verdict recorded (see Section 4) |
 | **Phase 6** | Transactional MCP tools (`reserve_ticket`, `cancel_ticket`) + DynamoDB | **Not started** | Identity binding, confirmation, idempotency |
 | **Phase 7** | Web & API Layer (Cognito Human Auth, API Gateway JWT, S3/CloudFront) | **Not started** | End-to-end human auth & CORS/OAC hardening |
 | **Phase 8** | FinOps, Benchmarking, Observability & Optional Dynamic Tool Discovery | **Partial** | Controlled benchmark suite, Budgets, alarms |
@@ -115,6 +115,19 @@ Enable multi-turn conversational continuity while comparing Strands' **`S3Sessio
 ### Objective
 Evaluate whether **Amazon Bedrock AgentCore Runtime** provides measurable latency, streaming, isolation, or operational advantages over AWS Lambda for the exact same Strands agent (per ADR-01).
 
+### Crucial Architectural Distinction: AgentCore Runtime Does **Not** Replace Strands
+- **Strands Agents SDK** = your **agent orchestration code** (the agent loop, system prompt, local Python tools, MCP client, Bedrock Converse calls).
+- **AWS Lambda vs. AgentCore Runtime** = the **compute host where your Strands code runs**.
+- AgentCore Runtime is **framework-agnostic** (it can host Strands, LangGraph, CrewAI, LlamaIndex, or custom Python). Moving from Lambda to AgentCore Runtime changes **only the outer entry point**, not your Strands agent:
+
+```text
+Option 1 (Lambda):            AWS Lambda        ──▶ calls handler()       ──▶ Strands Agent ──▶ Bedrock / KB / Gateway / Memory
+Option 2 (AgentCore Runtime): AgentCore Runtime ──▶ HTTP POST /invocations ──▶ Strands Agent ──▶ Bedrock / KB / Gateway / Memory
+                              (per-session microVM)   (runtime_server.py)
+```
+
+In this lab, `src/agent/runtime_server.py` is a thin ~35-line Starlette/Uvicorn HTTP wrapper (`GET /ping` + `POST /invocations`) that delegates directly to the exact same `handler()` function in `src/agent/handler.py`.
+
 ### Deep Dive: MicroVM Technology (Why AgentCore Runtime Matters)
 - **What is a microVM?** A **microVM** (pioneered by AWS via **Firecracker**, an open-source Rust Virtual Machine Monitor built on Linux KVM) combines:
   - **VM-grade hardware isolation:** Each microVM runs its own dedicated Linux kernel, isolated virtual CPU, memory space, and root filesystem — unlike standard Docker containers, which share the host OS kernel.
@@ -146,8 +159,22 @@ Evaluate whether **Amazon Bedrock AgentCore Runtime** provides measurable latenc
   - Private IAM (`SigV4`) auth only — no public endpoint.
 - **Evaluation:** Run identical prompts (cold + warm, stateless + multi-turn) against Lambda and AgentCore Runtime; compare p50/p95 latency, cold starts, token parity, and cost.
 
-### Exit Criteria
-- Documented Lambda vs. AgentCore Runtime comparison table; keep Lambda or adopt Runtime based on measured results (ADR-01).
+### Exit Criteria & Live Verification Results (20 December 2026 — Passed)
+- **Deployed resource:** `agentic_lab_dev_runtime-kJdNa8D2g3` (direct S3 ZIP `code_configuration`, `PYTHON_3_12`, `idle_runtime_session_timeout = 300s`, `max_lifetime = 3600s`, zero Docker/ECR).
+- **Benchmark script:** `./scripts/test-phase5-runtime-vs-lambda.sh`
+
+#### Live Side-by-Side Benchmark (`AWS Lambda` vs. `AgentCore Runtime`)
+
+| Test Run | AWS Lambda (`agentic-lab-dev-agent`) | AgentCore Runtime (`agentic_lab_dev_runtime`) | Functional Output |
+|---|---|---|---|
+| **Deploy time** | **~39s** | **4m 20s** | Runtime builds an internal Firecracker microVM image from S3 ZIP |
+| **Run 1 (Cold):** Policy RAG + Gateway MCP | `wall=11,001 ms` · `handler=4,314 ms` · `2` cycles · **2,418 tokens** | `wall=11,289 ms` · `handler=7,431 ms` · `2` cycles · **2,418 tokens** | Both cited `corporate-travel-policy.md` (\$180/night) + Seattle attractions |
+| **Run 2 (Warm):** Budget (`$1000 - $300 - 3×$180`) | `wall=4,250 ms` · `handler=2,193 ms` · `2` cycles · **2,150 tokens** | `wall=4,574 ms` · `handler=2,246 ms` · `2` cycles · **2,172 tokens** | Both computed **\$160 remaining** |
+
+#### Engineering & FinOps Takeaways (ADR-01 Validated)
+1. **Identical warm performance & token usage:** Warm handler latency (`2.19s` vs. `2.25s`) and token counts (`2,418` tokens on Run 1) match across both hosts.
+2. **Packaging lesson learned:** AgentCore Runtime strictly rejects mismatched `.pyc` bytecode generated by Python 3.10 on the build host; adding `--no-compile` and stripping `__pycache__`/`*.pyc` in `scripts/build.sh` ensures clean Python 3.12 deployment.
+3. **FinOps & velocity verdict:** For short (<60s), bursty request/response agents, **AWS Lambda** is faster to deploy (~39s vs. 4m 20s) and stops billing immediately after each call. Adopt **AgentCore Runtime** when workloads genuinely require **per-session microVM isolation, streaming, >15-minute execution, or A2A multi-agent workflows**.
 
 ---
 
