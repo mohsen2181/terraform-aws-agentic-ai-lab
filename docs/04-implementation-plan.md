@@ -113,15 +113,41 @@ Enable multi-turn conversational continuity while comparing Strands' **`S3Sessio
 ## 4. Phase 5 — Hosting Comparison (AWS Lambda vs. AgentCore Runtime)
 
 ### Objective
-Evaluate whether **Amazon Bedrock AgentCore Runtime** provides measurable latency, streaming, or operational advantages over AWS Lambda for the same Strands agent.
+Evaluate whether **Amazon Bedrock AgentCore Runtime** provides measurable latency, streaming, isolation, or operational advantages over AWS Lambda for the exact same Strands agent (per ADR-01).
 
-### Proposed Changes
-- **Container / Runtime Packaging:** Package the exact same `src/agent/` logic (same model, tools, KB, Gateway, Memory) for AgentCore Runtime.
-- **Infrastructure (`terraform/runtime.tf`):** Provision AgentCore Runtime + least-privilege execution role matching the Lambda agent role.
-- **Evaluation:** Run identical 10-prompt suite (cold + warm) against Lambda and AgentCore Runtime; compare p50/p95 latency, cold-start behavior, streaming support, deployment friction, and cost.
+### Deep Dive: MicroVM Technology (Why AgentCore Runtime Matters)
+- **What is a microVM?** A **microVM** (pioneered by AWS via **Firecracker**, an open-source Rust Virtual Machine Monitor built on Linux KVM) combines:
+  - **VM-grade hardware isolation:** Each microVM runs its own dedicated Linux kernel, isolated virtual CPU, memory space, and root filesystem — unlike standard Docker containers, which share the host OS kernel.
+  - **Container-like speed & density:** Minimal virtual device model allows millisecond boot times and single-digit megabyte memory overhead.
+- **How Lambda vs. AgentCore Runtime use microVMs differently:**
+  - **AWS Lambda** runs inside Firecracker microVMs, **but reuses warm microVMs across different callers/requests** to reduce cold starts. Therefore, global Python state or `/tmp` files can persist across invocations and must never hold tenant-specific data.
+  - **AgentCore Runtime** dedicates a **separate, isolated microVM per `runtimeSessionId`**. A session's memory, filesystem, and Python process are never shared with another session. When the session exceeds `idle_runtime_session_timeout` or `max_lifetime`, AWS terminates and wipes the microVM.
+- **Security & FinOps trade-off:**
+  - **Security:** Strongest boundary against cross-session memory/filesystem leaks for multi-step or stateful agents.
+  - **FinOps:** Unlike Lambda (which stops billing the millisecond a handler returns), a session microVM remains warm until `idle_runtime_session_timeout`. Setting a short dev timeout (e.g., `60–300` seconds) is essential to prevent paying for idle memory.
+
+### AWS Lambda vs. AgentCore Runtime Comparison
+
+| Dimension | AWS Lambda (`agentic-lab-dev-agent`) | Amazon Bedrock AgentCore Runtime |
+|---|---|---|
+| **Invocation model** | `aws lambda invoke` → `handler(event, context)` | `bedrock-agentcore:InvokeAgentRuntime` → HTTP `POST /invocations` + `GET /ping` on port `8080` |
+| **MicroVM isolation** | Warm microVM reused across callers | Dedicated **microVM per `runtimeSessionId`** |
+| **Max execution time** | 15 minutes (lab: 120s) | Hours (configurable `max_lifetime`) |
+| **Packaging** | `build/agent.zip` (Python 3.12 ARM64) | **`code_configuration` (S3 ZIP)** — reuses `build/agent.zip` with zero Docker/ECR cost! |
+| **Idle FinOps cost** | **\$0/mo** immediately after request | **\$0/mo** when no sessions active; controlled via `idle_runtime_session_timeout` |
+| **Best fit** | Short (<60s), bursty request/response agents | Streaming chat, multi-hour research agents, strict per-session isolation, or A2A multi-agent systems |
+
+### Proposed Changes (When Ready to Deploy)
+- **Thin HTTP Adapter (`src/agent/runtime_server.py`):** Expose `GET /ping` and `POST /invocations` on port `8080` using `starlette` + `uvicorn` (already packaged inside `agent.zip` via `mcp`), delegating directly to the existing Strands agent logic (same model, local tools, KB RAG, Gateway MCP, and Memory).
+- **Infrastructure (`terraform/runtime.tf`):**
+  - Upload `build/agent.zip` to a private S3 deployment prefix and provision `aws_bedrockagentcore_agent_runtime` using `agent_runtime_artifact.code_configuration` (`runtime = "PYTHON_3_12"`).
+  - Configure `lifecycle_configuration` with a short dev `idle_runtime_session_timeout` (e.g., `300s`) for FinOps safety.
+  - Dedicated IAM role (`agentic-lab-dev-runtime`) trusted by `bedrock-agentcore.amazonaws.com` (with `aws:SourceAccount` and `aws:SourceArn` confused-deputy conditions) and least-privilege policies matching the Agent Lambda.
+  - Private IAM (`SigV4`) auth only — no public endpoint.
+- **Evaluation:** Run identical prompts (cold + warm, stateless + multi-turn) against Lambda and AgentCore Runtime; compare p50/p95 latency, cold starts, token parity, and cost.
 
 ### Exit Criteria
-- Documented comparison table; keep Lambda or adopt Runtime based on measured results (per ADR-01).
+- Documented Lambda vs. AgentCore Runtime comparison table; keep Lambda or adopt Runtime based on measured results (ADR-01).
 
 ---
 
