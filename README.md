@@ -69,6 +69,7 @@ terraform-aws-agentic-ai-lab/
 ├── docs/
 │   ├── 02-architecture.md            # Full as-built (P1-P3) & target (P4-P7) architecture
 │   ├── 04-implementation-plan.md     # Phased end-to-end implementation plan
+│   ├── 07-testing.md                 # End-to-end testing & prompt playbook (all memory modes)
 │   ├── mcp-execution-flow.html       # Interactive 13-step MCP execution flow diagram
 │   ├── 09-knowledge-base.md          # Phase 2 Knowledge Base notes
 │   ├── 10-agent-rag.md               # Agent RAG integration notes
