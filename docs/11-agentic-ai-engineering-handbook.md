@@ -39,6 +39,81 @@
 
 ---
 
+## 1.5 Deep Dive: Strands, Tools, FM Interaction — Who Does What?
+
+This is the single most important mental model in agentic AI engineering. When a user sends a prompt to FlexLab, **five different actors** collaborate — and each one has strict boundaries:
+
+### What is AWS Strands Agents (`strands-agents`)?
+- **Strands** is an open-source Python SDK built by AWS for **model-driven agents**.
+- Instead of writing fragile `if/else` routing trees, you give Strands:
+  1. A **Model** (`BedrockModel(model_id="us.amazon.nova-lite-v1:0")`)
+  2. A **System Prompt** (rules, guardrails, citation requirements)
+  3. A **List of Tools** (local Python functions wrapped with `tool(...)` + remote tools discovered from `MCPClient`)
+- **How Strands turns Python into a Tool:** When you wrap `calculate_budget(budget: float, ...)` with `tool(calculate_budget)`, Strands inspects the **function name, Python type hints, and docstring** to automatically generate a JSON Schema. That JSON Schema — **never your Python source code** — is what gets sent to the Foundation Model.
+
+### The "Who Does What?" Responsibility Matrix
+
+| Question | Who Does It? | Exact Mechanism in FlexLab |
+|---|---|---|
+| **Who exposes local tools?** | Your Python code + **Strands `tool(...)`** | Reads function name, docstring, and type hints in `travel_tools.py` & `knowledge_tools.py` |
+| **Who exposes remote tools?** | **AgentCore Gateway** | Configured in Terraform (`aws_bedrockagentcore_gateway_target.attractions`) with JSON `tool_schema` |
+| **Who discovers remote tools?** | **Strands `MCPClient`** (inside Agent Lambda) | Calls `mcp_client.list_tools_sync()` → sends MCP `tools/list` to Gateway (**metadata only, zero execution**) |
+| **Who sends schemas to the FM?** | **Strands `Agent`** | Calls Bedrock Converse API with `system_prompt` + user prompt + all tool JSON schemas |
+| **Who chooses which tool to use?** | **Foundation Model (Bedrock Nova Lite)** | Reasons over prompt + tool descriptions and replies with structured `toolUse(name, arguments, toolUseId)` |
+| **Who executes a local tool?** | **Strands** (inside Agent Lambda) | Dispatches `toolUse` to the Python function (`calculate_budget`, `get_weather`, `retrieve_knowledge`) |
+| **Who executes a remote MCP tool?** | **Strands `MCPClient` → AgentCore Gateway → Attractions Lambda** | `MCPClient` sends MCP `tools/call` (Bearer JWT) → Gateway validates JWT & uses its IAM role (`lambda:InvokeFunction`) → Attractions Lambda runs business logic |
+| **Who sends the tool result back to the FM?** | **Strands `Agent`** | Wraps tool output in `toolResult(toolUseId, output)` and starts the next Bedrock Converse cycle |
+| **Who writes the final answer?** | **Foundation Model (Bedrock Nova Lite)** | Reads all `toolResult` payloads and returns final text (`stopReason: end_turn`) |
+| **Who strips traces & returns metrics?** | **`src/agent/handler.py`** | Strips `<thinking>` tags and returns `{ answer, latency_ms, metrics }` to the caller |
+
+### Visual Flow: Local Tool vs. Remote MCP Tool Interaction
+
+```mermaid
+sequenceDiagram
+    participant U as User / CLI
+    participant S as Strands Agent (in Agent Lambda)
+    participant FM as Bedrock FM (Nova Lite)
+    participant Local as Local Python Tool (e.g. calculate_budget)
+    participant GW as AgentCore Gateway (MCP)
+    participant Remote as Attractions Lambda
+
+    Note over S,GW: 1. DISCOVERY (metadata only — Attractions Lambda does NOT run)
+    S->>GW: MCP tools/list (Bearer Cognito JWT)
+    GW-->>S: Tool schema for list_attractions
+
+    Note over S,FM: 2. CYCLE 1 — FM receives prompt + local & remote tool schemas
+    U->>S: Prompt
+    S->>FM: System prompt + User prompt + 5 tool schemas
+    FM-->>S: toolUse(calculate_budget) + toolUse(list_attractions)
+
+    Note over S,Remote: 3. EXECUTION — Strands dispatches; FM NEVER executes code
+    S->>Local: Run Python calculate_budget(...)
+    Local-->>S: {"remaining_usd": "160"}
+    S->>GW: MCP tools/call(list_attractions) + Bearer JWT
+    GW->>GW: Validate JWT & assume Gateway IAM role
+    GW->>Remote: lambda:InvokeFunction
+    Remote-->>GW: Seattle attractions JSON
+    GW-->>S: MCP toolResult
+
+    Note over S,FM: 4. CYCLE 2 — FM synthesizes final answer from toolResults
+    S->>FM: Conversation + both toolResults
+    FM-->>S: Final grounded answer (end_turn)
+    S-->>U: { answer, latency_ms, metrics }
+```
+
+### Common Misconceptions (Myth vs. Reality)
+
+| Myth | Reality |
+|---|---|
+| *"The Foundation Model executes my Lambda or Python tool."* | **False.** The FM only outputs structured JSON text (`toolUse`). **Strands** (for local tools) or **Gateway + Lambda** (for MCP tools) executes the code. |
+| *"Calling `list_tools_sync()` runs the Attractions Lambda."* | **False.** `tools/list` only fetches tool names, descriptions, and input schemas from Gateway. The Attractions Lambda only runs on `tools/call`. |
+| *"The FM can see my Python code, SSM secrets, or Cognito tokens."* | **False.** The FM only sees the system prompt, user prompt, tool schemas, and tool outputs. Secrets stay inside Lambda/SSM/MCPClient. |
+| *"Registering a tool means it will always be called."* | **False.** Registering a tool only makes it *visible* to the FM. The FM may call 0, 1, or multiple tools depending on the prompt. |
+| *"Strands is a managed AWS service like Bedrock."* | **False.** Strands is an open-source Python SDK running inside your compute (Lambda, ECS, or AgentCore Runtime). |
+| *"A model-supplied argument (like `user_id`) is trusted."* | **False.** Treat LLM arguments and tool outputs as untrusted; always enforce identity and authorization in backend code. |
+
+---
+
 ## 2. Amazon Bedrock AgentCore — All 7 Components Explained
 
 **Amazon Bedrock AgentCore** is AWS's modular, framework-agnostic infrastructure platform for running agents in production. You **do not** have to adopt all 7 components at once — you can pick only the ones your project needs (as we do in this lab!).
