@@ -67,13 +67,18 @@ resource "aws_lambda_function" "lab" {
         COGNITO_CLIENT_ID        = aws_cognito_user_pool_client.m2m.id
         COGNITO_SECRET_PARAMETER = aws_ssm_parameter.cognito_client_secret.name
         MCP_SCOPE                = "agentic-lab/gateway.invoke"
+        SESSIONS_BUCKET          = aws_s3_bucket.sessions.bucket
+        MEMORY_BACKEND           = "s3"
+        AGENTCORE_MEMORY_ID      = aws_bedrockagentcore_memory.main.id
       } : {}
     )
   }
   depends_on = [
     aws_iam_role_policy.lambda,
     aws_iam_role_policy.agent_retrieve,
-    aws_iam_role_policy.agent_cognito_secret
+    aws_iam_role_policy.agent_cognito_secret,
+    aws_iam_role_policy.agent_sessions,
+    aws_iam_role_policy.agent_memory
   ]
 }
 output "functions" {

@@ -13,7 +13,7 @@
 | **Phase 1** | Direct & Strands Agent Lambdas + 3 local tools | **Deployed** | Controlled benchmark parity |
 | **Phase 2** | Bedrock KB (`H1WDG5T5IU`) + S3 Vectors + `retrieve_knowledge` | **Deployed** | Full positive/negative/injection RAG regression |
 | **Phase 3** | AgentCore Gateway (`READY`) + Cognito M2M + SSM + `attractions` Lambda + MCP integration in `handler.py` | **Deployed** | Clean `terraform plan` drift check + E2E MCP/auth regression |
-| **Phase 4** | Session & Agent Memory (AgentCore Memory vs. `S3SessionManager`) | **Not started** | Design, deploy, A/B compare |
+| **Phase 4** | Session & Agent Memory (AgentCore Memory vs. `S3SessionManager`) | **Deployed & Verified** | Live 3-turn continuity, isolation & FinOps comparison passed (see Section 3) |
 | **Phase 5** | AgentCore Runtime vs. Lambda hosting comparison | **Not started** | Parity test & latency/ops comparison |
 | **Phase 6** | Transactional MCP tools (`reserve_ticket`, `cancel_ticket`) + DynamoDB | **Not started** | Identity binding, confirmation, idempotency |
 | **Phase 7** | Web & API Layer (Cognito Human Auth, API Gateway JWT, S3/CloudFront) | **Not started** | End-to-end human auth & CORS/OAC hardening |
@@ -51,22 +51,62 @@ Before adding new AWS services, establish a verified green baseline for Phases 1
 ## 3. Phase 4 — Conversation & Agent Memory (AgentCore Memory vs. `S3SessionManager`)
 
 ### Objective
-Enable multi-turn conversational continuity while comparing AWS managed **AgentCore Memory** against Strands' **`S3SessionManager`**.
+Enable multi-turn conversational continuity while comparing Strands' **`S3SessionManager`** against AWS managed **AgentCore Memory** (`aws_bedrockagentcore_memory`) across architecture, security, and FinOps.
 
-### Proposed Changes
+### Why Two Sub-Steps (4A → 4B)?
+1. **Step 4A (`S3SessionManager` first):** Built directly into pinned `strands-agents==1.69.0` (zero extra dependencies). High transparency — you can open the S3 JSON files to see exactly how Strands persists messages and tool calls, and measure Turn 1 vs. Turn 2 vs. Turn 3 input-token growth.
+2. **Step 4B (`AgentCore Memory` second):** Add `aws_bedrockagentcore_memory` + optional Long-Term Memory strategies (`aws_bedrockagentcore_memory_strategy`) behind the same `MEMORY_BACKEND` toggle (`none` | `s3` | `agentcore`) and run an apples-to-apples latency, token, and FinOps comparison.
+
+### Mandatory Security & Tenant Isolation Rules
+- **Never trust the LLM for identity:** `actor_id` and `session_id` must come from validated caller metadata (and later from API Gateway JWT `sub` in Phase 7) — never from prompt text or model arguments.
+- **Strict key namespacing:** Prefix every session by **both** `actor_id` and `session_id` (`agent-sessions/<actor_id>/...`), validating allowed characters (`^[a-zA-Z0-9_-]{1,64}$`) to prevent path traversal (`../`) or cross-user reads.
+- **Automatic expiration:** Enforce a **7-day retention/TTL** (`aws_s3_bucket_lifecycle_configuration` in 4A; `event_expiry_duration = 7` in 4B).
+
+### FinOps View of Memory (Token-Growth Control)
+- **Storage is cheap** (pennies/month in S3 or pay-per-use in AgentCore Memory).
+- **The real cost driver is Input Token Growth:** Every new turn re-sends prior turns + system prompt + tool schemas on *every* Bedrock cycle.
+- **Mitigation:** Pair memory with a bounded **sliding window** (`SlidingWindowConversationManager(window_size=...)`) in 4A, and compare against managed summarization in 4B. Measure and log input tokens across Turn 1, Turn 2, and Turn 3.
+
+### Step 4A — `S3SessionManager` Proposed Changes
+- **Infrastructure (`terraform/memory.tf` + `terraform/main.tf`):**
+  - `aws_s3_bucket.sessions` (`${var.prefix}-sessions-${account_id}-${region}`), public access block, AES256 server-side encryption, and 7-day lifecycle expiration rule.
+  - `aws_iam_role_policy.agent_sessions`: scoped `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` on `arn:.../*` and `s3:ListBucket` on the sessions bucket only.
+  - Agent Lambda env vars: `SESSIONS_BUCKET` and `MEMORY_BACKEND` (default `"s3"`, or `"none"` when `session_id` is omitted so existing stateless tests remain 100% backward-compatible).
+- **Application (`src/agent/memory_factory.py` + `src/agent/handler.py`):**
+  - Validate optional `actor_id` and `session_id` from `event`.
+  - Instantiate `S3SessionManager(session_id=..., bucket=..., prefix=f"agent-sessions/{actor_id}")` when both are provided and `MEMORY_BACKEND == "s3"`.
+  - Apply `SlidingWindowConversationManager(window_size=12)` to bound input-token growth.
+- **Tests (`tests/test_memory_factory.py` + `scripts/test-phase4a-memory.sh`):**
+  - Unit tests: valid/invalid `actor_id`/`session_id`, path-traversal rejection (`../`), backend toggle (`none` vs `s3`).
+  - Live tests: 3-turn budget & Seattle trip continuity test (recording Turn 1/2/3 tokens & latency) + cross-user isolation test (User B with same `session_id` cannot see User A's budget).
+
+### Step 4B — `AgentCore Memory` Proposed Changes
 - **Infrastructure (`terraform/memory.tf`):**
-  - Provision a private, encrypted S3 bucket (`aws_s3_bucket.sessions`) with lifecycle expiration (e.g., 7–14 days) and scoped agent IAM policy (`GetObject`, `PutObject`, `DeleteObject`, `ListBucket` under `agent-sessions/*`).
-  - Check AWS provider `~> 6.0` support for `aws_bedrockagentcore_memory` (or equivalent AgentCore Memory resource) and provision a dedicated memory store with scoped agent IAM permissions.
-- **Application (`src/agent/handler.py` & `src/agent/memory_factory.py`):**
-  - Accept server-provided `actor_id` and `session_id` (validated; never allow the LLM to invent or switch session IDs).
-  - Support a `MEMORY_BACKEND` env var (`none` | `s3` | `agentcore`) for apples-to-apples comparison.
-- **Testing:**
-  - Multi-turn continuity test (Turn 1: state budget & destination; Turn 2: ask for remaining budget & attractions without repeating context).
-  - Cross-session isolation test (User A cannot read User B's session).
-  - Compare cold/warm latency, token growth across turns, and deletion/retention ergonomics.
+  - Provision `aws_bedrockagentcore_memory` (7-day event expiry) + optional `aws_bedrockagentcore_memory_strategy` + scoped agent IAM policy.
+- **Application:** Add `agentcore` branch to `src/agent/memory_factory.py` and benchmark Turn 1–3 latency, tokens, and recall quality against Step 4A.
 
-### Exit Criteria
-- Both backends pass multi-turn and isolation tests; ADR-10 recorded with measured comparison and chosen default.
+### Exit Criteria & Live Verification Results (20 December 2026 — Passed)
+- **Deployed resources:**
+  - S3 sessions bucket: `agentic-lab-dev-sessions-727742746869-us-east-1` (encrypted, private, 7-day lifecycle expiry)
+  - AgentCore Memory: `agentic_lab_dev_memory-sFqzNYDHTR` (7-day event expiry)
+  - Unit tests: **22/22 passed** (`./scripts/test.sh`); Live test script: `./scripts/test-phase4-compare.sh`
+
+#### Live Side-by-Side Comparison (`S3SessionManager` vs. `AgentCore Memory`)
+
+| Turn / Test | `S3SessionManager` (`s3`) | `AgentCore Memory` (`agentcore`) | Functional Result |
+|---|---|---|---|
+| **Turn 1 (Alice):** *"Budget \$1200, 3 nights Seattle"* | `8,472 ms` · `5` cycles · **9,153 tokens** | `4,759 ms` · `4` cycles · **5,487 tokens** | Both stored budget + destination |
+| **Turn 2 (Alice):** *"Flights \$350, hotel \$180/night — how much remains?"* | `2,649 ms` · `2` cycles · **5,060 tokens** (`4,958 in`) | `2,259 ms` · `2` cycles · **2,281 tokens** (`2,164 in`) | Both remembered \$1,200 & 3 nights → **\$310 remaining** |
+| **Turn 3 (Alice):** *"List Seattle attractions from Gateway"* | `2,650 ms` · `2` cycles · **2,462 tokens** | `2,138 ms` · `2` cycles · **2,361 tokens** | Both called MCP `list_attractions` |
+| **Isolation (Bob, same `session_id`):** *"What is my budget & destination?"* | `1,859 ms` · `1` cycle · **960 tokens** | `1,401 ms` · `1` cycle · **961 tokens** | **Zero leak** — both asked Bob for his budget & destination |
+
+#### Engineering & FinOps Takeaways (ADR-10)
+1. **Why `AgentCore Memory` used 55% fewer tokens on Turn 2 (`2,281` vs. `5,060`) and ran faster:**
+   - `S3SessionManager` persisted **18 separate S3 JSON files** (`message_0.json` … `message_17.json`) for Alice's 3 turns because it stores every raw intermediate `toolUse` and `toolResult` JSON blob — requiring multiple S3 `GetObject` calls and re-sending bulky tool payloads to Bedrock on Turn 2.
+   - `AgentCoreMemoryAdapter` made **1 single `ListEvents` call** and persisted only clean `(USER, ASSISTANT)` conversational turns (`CreateEvent`), cutting Turn 2 tokens by more than half.
+   - `SlidingWindowConversationManager(window_size=12)` proved its FinOps value on `s3` Turn 3 by trimming old Turn 1 tool blobs back down from `4,958` to `2,377` input tokens.
+2. **Tenant Isolation Verified:** Even when Bob reused Alice's exact `session_id`, namespacing by `actor_id` (`agent-sessions/alice/...` vs. `agent-sessions/bob/...` in S3; `actorId` in AgentCore Memory) enforced zero cross-user data leakage.
+3. **ADR-10 Decision:** Keep both backends toggleable (`MEMORY_BACKEND=s3|agentcore|none`) for lab learning; prefer **AgentCore Memory** (storing clean conversational turns) for production multi-turn efficiency and lower per-turn token spend.
 
 ---
 
