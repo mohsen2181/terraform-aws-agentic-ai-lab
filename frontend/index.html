@@ -193,7 +193,7 @@ $("sendBtn").onclick = async () => {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || data.message || `HTTP ${r.status}`);
-    addMessage("bot", data.answer || JSON.stringify(data), data);
+    addMessage("bot", (data.answer && data.answer.trim()) ? data.answer : "No answer text was returned. Please try rephrasing your question.", data);
   } catch (e) {
     $("chatErr").textContent = e.message;
   } finally {

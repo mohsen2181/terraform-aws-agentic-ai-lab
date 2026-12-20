@@ -50,3 +50,17 @@ def http_json_response(status_code: int, payload: dict) -> dict:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps(payload),
     }
+
+
+def clean_answer(raw_text: str) -> str:
+    """Strip reasoning traces and guarantee a non-empty user-facing fallback."""
+    import re
+    cleaned = re.sub(r"<thinking>.*?(?:</thinking>|$)", "", str(raw_text), flags=re.S | re.I).strip()
+    cleaned = re.sub(r"</?finalAnswer\s*>", "", cleaned, flags=re.I).strip()
+    if not cleaned:
+        return (
+            "I couldn't produce a final answer for that request "
+            "(for example, weather is supported only for Seattle, Atlanta, and New York). "
+            "Please try rephrasing or asking about a supported city or FlexLab policy."
+        )
+    return cleaned
