@@ -105,8 +105,15 @@ resource "aws_lambda_function" "attractions" {
   timeout       = 10
   memory_size   = 128
 
+  environment {
+    variables = {
+      RESERVATIONS_TABLE = aws_dynamodb_table.reservations.name
+    }
+  }
+
   depends_on = [
     aws_iam_role_policy.attractions_logs,
+    aws_iam_role_policy.attractions_dynamodb,
     aws_cloudwatch_log_group.attractions
   ]
 }
@@ -195,10 +202,77 @@ resource "aws_bedrockagentcore_gateway_target" "attractions" {
         tool_schema {
           inline_payload {
             name        = "list_attractions"
-            description = "List sample tourist attractions in Seattle."
+            description = "List sample tourist attractions in Seattle with current synthetic ticket availability."
 
             input_schema {
               type = "object"
+            }
+          }
+
+          inline_payload {
+            name        = "reserve_ticket"
+            description = "Reserve synthetic Seattle attraction tickets. Requires explicit user confirmation (confirmed=true), actor_id, attraction_slug, quantity (1-5), and idempotency_key."
+
+            input_schema {
+              type = "object"
+
+              property {
+                name        = "actor_id"
+                type        = "string"
+                description = "Verified caller actor identifier."
+                required    = true
+              }
+
+              property {
+                name        = "attraction_slug"
+                type        = "string"
+                description = "Attraction slug: space-needle, pike-place-market, or museum-of-pop-culture."
+                required    = true
+              }
+
+              property {
+                name        = "quantity"
+                type        = "integer"
+                description = "Number of tickets to reserve (1 to 5)."
+                required    = true
+              }
+
+              property {
+                name        = "idempotency_key"
+                type        = "string"
+                description = "Unique idempotency key to prevent duplicate bookings on retries."
+                required    = true
+              }
+
+              property {
+                name        = "confirmed"
+                type        = "boolean"
+                description = "Must be true only after the user explicitly confirmed the booking details."
+                required    = true
+              }
+            }
+          }
+
+          inline_payload {
+            name        = "cancel_ticket"
+            description = "Cancel an existing synthetic attraction reservation owned by actor_id and restore ticket inventory."
+
+            input_schema {
+              type = "object"
+
+              property {
+                name        = "actor_id"
+                type        = "string"
+                description = "Verified caller actor identifier who owns the reservation."
+                required    = true
+              }
+
+              property {
+                name        = "reservation_id"
+                type        = "string"
+                description = "Reservation ID returned when the ticket was reserved."
+                required    = true
+              }
             }
           }
         }

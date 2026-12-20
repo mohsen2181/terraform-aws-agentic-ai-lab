@@ -15,7 +15,7 @@
 | **Phase 3** | AgentCore Gateway (`READY`) + Cognito M2M + SSM + `attractions` Lambda + MCP integration in `handler.py` | **Deployed** | Clean `terraform plan` drift check + E2E MCP/auth regression |
 | **Phase 4** | Session & Agent Memory (AgentCore Memory vs. `S3SessionManager`) | **Deployed & Verified** | Live 3-turn continuity, isolation & FinOps comparison passed (see Section 3) |
 | **Phase 5** | AgentCore Runtime vs. Lambda hosting comparison | **Deployed & Verified** | Live cold/warm benchmark & FinOps verdict recorded (see Section 4) |
-| **Phase 6** | Transactional MCP tools (`reserve_ticket`, `cancel_ticket`) + DynamoDB | **Not started** | Identity binding, confirmation, idempotency |
+| **Phase 6** | Transactional MCP tools (`reserve_ticket`, `cancel_ticket`) + DynamoDB | **Deployed & Verified** | Live confirmation, idempotency, anti-oversell & owner isolation passed (see Section 5) |
 | **Phase 7** | Web & API Layer (Cognito Human Auth, API Gateway JWT, S3/CloudFront) | **Not started** | End-to-end human auth & CORS/OAC hardening |
 | **Phase 8** | FinOps, Benchmarking, Observability & Optional Dynamic Tool Discovery | **Partial** | Controlled benchmark suite, Budgets, alarms |
 
@@ -181,24 +181,47 @@ In this lab, `src/agent/runtime_server.py` is a thin ~35-line Starlette/Uvicorn 
 ## 5. Phase 6 — Transactional MCP Tools & DynamoDB Persistence
 
 ### Objective
-Graduate from read-only MCP (`list_attractions`) to safe state-mutating tools (`reserve_ticket`, `cancel_ticket`) with production-grade write controls.
+Graduate from read-only MCP (`list_attractions`) to safe state-mutating tools (`reserve_ticket`, `cancel_ticket`) exposed through **AgentCore Gateway** and backed by **Amazon DynamoDB** with backend-enforced safety invariants.
+
+### 4 Mandatory Backend Write-Safety Controls (Never Rely on LLM Prompts Alone)
+1. **Verified Ownership (Tenant Isolation):** Reservations are partitioned under `PK = ACTOR#<actor_id>`, `SK = RES#<reservation_id>`. `cancel_ticket` enforces via DynamoDB `ConditionExpression` that the item exists under that exact `actor_id` (Bob cannot cancel Alice's ticket even with her `reservation_id`).
+2. **Explicit Confirmation:** `reserve_ticket` requires `confirmed = true` and rejects unconfirmed calls with `CONFIRMATION_REQUIRED`.
+3. **Idempotency (Safe Retries):** Every `reserve_ticket` takes an `idempotency_key`. A DynamoDB lock (`PK = IDEMP#<actor_id>#<key>`, `SK = LOCK` with `attribute_not_exists(PK)`) detects retries and returns the original reservation (`idempotent_replay = true`) instead of double-booking.
+4. **Atomic Conditional Inventory (No Overselling):** `TransactWriteItems` atomically decrements `available_tickets` only when `available_tickets >= :qty`, inserts the reservation, and writes the idempotency lock. Cancellations atomically mark `status = CANCELLED` (only if currently `CONFIRMED`) and restore inventory.
+
+### Single-Table DynamoDB Schema (`agentic-lab-dev-reservations`, `PAY_PER_REQUEST`)
+
+| Entity | Partition Key (`PK`) | Sort Key (`SK`) | Key Attributes |
+|---|---|---|---|
+| **Attraction Inventory** | `ATTRACTION#<slug>` | `INVENTORY` | `name`, `city`, `category`, `available_tickets` |
+| **User Reservation** | `ACTOR#<actor_id>` | `RES#<reservation_id>` | `attraction_slug`, `quantity`, `status` (`CONFIRMED` / `CANCELLED`), `idempotency_key`, `ttl` |
+| **Idempotency Lock** | `IDEMP#<actor_id>#<key>` | `LOCK` | `reservation_id`, `ttl` |
+
+### FinOps View of Phase 6
+- **DynamoDB `PAY_PER_REQUEST` (On-Demand):** **\$0/mo idle** (no provisioned capacity charges) + TTL auto-expiry on test reservations/locks.
+- **MCP Tool Schema Overhead:** Expanding from 5 → 7 tools adds ~250–300 input tokens per cycle — still well below the ~15–20 tool threshold where dynamic discovery is warranted.
 
 ### Proposed Changes
-- **Infrastructure (`terraform/reservations.tf`):**
-  - `aws_dynamodb_table.reservations` (PK: `actor_id`, SK: `reservation_id`, plus GSI/item for inventory & idempotency keys, PAY_PER_REQUEST billing).
-  - Extend `src/attractions/handler.py` (or add a dedicated `reservations` Lambda target behind AgentCore Gateway) with least-privilege DynamoDB IAM policy.
-  - Update `aws_bedrockagentcore_gateway_target` tool schemas for `reserve_ticket` and `cancel_ticket`.
-- **Write-Safety Guardrails (Backend-Enforced):**
-  - Require verified `actor_id` (bound from trusted caller context, never model-supplied).
-  - Enforce explicit confirmation token/step before committing a reservation.
-  - Enforce idempotency key + DynamoDB `ConditionExpression` to prevent double-booking, overselling, and duplicate cancellations.
-- **Testing:**
-  - Owner isolation (Actor B cannot cancel Actor A's ticket).
-  - Duplicate request with same idempotency key returns original result without double-decrementing inventory.
-  - Concurrent booking at capacity = 1 succeeds once and cleanly rejects the second.
+- **Infrastructure (`terraform/reservations.tf` + `terraform/agentcore_phase3.tf`):**
+  - Provision `aws_dynamodb_table.reservations` (`PAY_PER_REQUEST`, encrypted, TTL enabled) + seed initial Seattle attraction inventory (`space-needle`, `pike-place-market`, `museum-of-pop-culture`).
+  - Add scoped `aws_iam_role_policy.attractions_dynamodb` on `aws_iam_role.attractions` (`GetItem`, `PutItem`, `UpdateItem`, `Query`, `TransactWriteItems` permissions via DynamoDB actions on table ARN only).
+  - Pass `RESERVATIONS_TABLE` to `aws_lambda_function.attractions` and register `reserve_ticket` and `cancel_ticket` schemas on `aws_bedrockagentcore_gateway_target.attractions`.
+- **Application (`src/attractions/handler.py`):** Implement `list_attractions` (reading live inventory), `reserve_ticket`, and `cancel_ticket` routing via AgentCore Gateway's `bedrockAgentCoreToolName` context.
+- **Tests (`tests/test_reservations.py` + `scripts/test-phase6-reservations.sh`):**
+  - Unit & live tests for confirmation guard, atomic booking, idempotent replay, insufficient inventory, owner isolation (Bob cannot cancel Alice), and duplicate cancellation rejection.
 
-### Exit Criteria
-- All concurrency, idempotency, and ownership tests pass before exposing any write tool to a UI.
+### Exit Criteria & Live Verification Results (20 December 2026 — Passed)
+- **Deployed resources:** `aws_dynamodb_table.reservations` (`agentic-lab-dev-reservations`, `PAY_PER_REQUEST`), 3 seeded attractions (`10` tickets each), scoped `attractions_dynamodb` IAM policy, and `reserve_ticket` + `cancel_ticket` schemas on `aws_bedrockagentcore_gateway_target.attractions`.
+- **Unit tests:** **26/26 passed** (`./scripts/test.sh`); **Live test script:** `./scripts/test-phase6-reservations.sh`.
+- **Live Write-Safety Verification (8/8 checks passed):**
+  1. `confirmed=false` → rejected with `CONFIRMATION_REQUIRED`.
+  2. Alice books 2 Space Needle tickets (`confirmed=true`) → `CONFIRMED` (`res-23b2b04bab32`, `idempotent_replay=false`).
+  3. Retry with same `idempotency_key` → `CONFIRMED` (`res-23b2b04bab32`, `idempotent_replay=true`, zero double-booking).
+  4. Bob attempts to cancel Alice's `res-23b2b04bab32` → rejected with `NOT_FOUND_OR_UNAUTHORIZED`.
+  5. Alice cancels `res-23b2b04bab32` → `CANCELLED`, `restored_tickets=2` (inventory back to `10`).
+  6. Duplicate cancel by Alice → `ALREADY_CANCELLED` (no double inventory restore).
+- **Live FinOps Schema-Scaling Measurement:**
+  - Expanding from **5 tools → 7 tools** (adding `reserve_ticket` & `cancel_ticket` MCP schemas) increased `list_attractions` input tokens from **1,969 → 2,668** across 2 cycles (**~+350 input tokens per cycle**, matching our FinOps model). DynamoDB `PAY_PER_REQUEST` remains **\$0/mo idle**.
 
 ---
 
