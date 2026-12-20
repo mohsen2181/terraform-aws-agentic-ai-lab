@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlexLab — Interactive MCP flow</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fb;--card:#fff;--text:#172033;--muted:#667085;--line:#d8e0ea;--accent:#2563eb;--accentbg:#eaf1ff;--green:#16845b;--greenbg:#e9f8f1;--panel:#f0f3f8}@media(prefers-color-scheme:dark){:root{--bg:#101722;--card:#182333;--text:#edf2fa;--muted:#a6b2c4;--line:#334155;--accent:#76a7ff;--accentbg:#203552;--green:#55c99a;--greenbg:#193a32;--panel:#111c2a}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:30px auto;padding:0 20px 40px}.eyebrow,.coltitle{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700}h1{font-size:clamp(25px,4vw,36px);line-height:1.15;margin:7px 0}.intro{color:var(--muted);max-width:760px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0}.prompt{font-weight:650;font-size:17px;margin-top:5px}.note{font-size:12px;color:var(--muted)}.progressrow{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin:20px 0 7px}.progress{height:6px;border-radius:20px;background:var(--line);overflow:hidden}.progress>div{height:100%;width:0;background:var(--accent);transition:width .7s ease}.columns{display:grid;grid-template-columns:1fr 1fr;gap:14px}.coltitle{margin:3px 0 9px}.node{background:var(--card);border:1px solid var(--line);border-radius:11px;padding:11px 13px;min-height:67px;transition:all .7s ease}.node strong{display:block;font-size:14px}.node small{display:block;color:var(--muted);font-size:12px;margin-top:3px}.node.active{border:2px solid var(--accent);background:var(--accentbg);box-shadow:0 0 0 3px #2563eb16}.node.done{border-color:var(--green);background:var(--greenbg)}.arrow{text-align:center;height:23px;color:var(--muted);font-size:18px}.arrow.lit{color:var(--accent);font-weight:800}.detailhead{display:flex;justify-content:space-between;gap:12px;align-items:start}.detailhead h2{font-size:20px;margin:3px 0 7px}.detail p{color:var(--muted);margin:4px 0 14px}.code{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);padding:12px;border-radius:9px;font:12px/1.55 ui-monospace,monospace;min-height:70px}.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:9px;padding:9px 14px;font-weight:650;cursor:pointer}button.primary{background:var(--accent);color:white;border-color:var(--accent)}button:disabled{opacity:.35;cursor:not-allowed}.technical{font-size:13px;line-height:1.65;color:var(--text);background:var(--panel);border-radius:9px;padding:12px;margin:8px 0 14px;white-space:pre-wrap}.implementation{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}.implementation .eyebrow{margin-top:13px}.implementation .code{margin:8px 0 14px;max-height:420px;overflow:auto}.takeaway{border-left:3px solid var(--green);padding:8px 12px;background:var(--greenbg);border-radius:0 8px 8px 0;font-size:14px}footer{color:var(--muted);font-size:12px;margin-top:18px}@media(max-width:720px){.columns{grid-template-columns:1fr}main{margin:18px auto}}@media print{.controls{display:none}.card,.node{break-inside:avoid}}
+</style></head><body><main>
+<div class="eyebrow">AWS Bedrock · Strands · MCP · AgentCore</div><h1>FlexLab — Interactive MCP execution flow</h1><p class="intro">Explore how a user request travels through your Strands Agent, Cognito, AgentCore Gateway and Attractions Lambda. Use Play, Pause, Next and Previous to follow each stage.</p>
+<section class="card"><div class="eyebrow">Example user prompt</div><div class="prompt">“List the Seattle attractions using the Gateway.”</div><div class="note">Based on your FlexLab architecture. This local simulation does not call AWS.</div></section>
+<div class="progressrow"><span id="step-label">Step 0 of 13</span><span id="pct">0%</span></div><div class="progress"><div id="bar"></div></div>
+<div class="columns"><section><div class="coltitle">Agent and model</div>
+<div class="node" data-node="0"><strong>👤 User</strong><small>Sends travel request</small></div><div class="arrow" data-arrow="0">↓</div>
+<div class="node" data-node="1"><strong>⚙️ Strands Agent Lambda</strong><small>handler.py validates prompt</small></div><div class="arrow" data-arrow="1">↓</div>
+<div class="node" data-node="2"><strong>🔐 AWS SSM Parameter Store</strong><small>Retrieves Cognito client secret</small></div><div class="arrow" data-arrow="2">↓</div>
+<div class="node" data-node="3"><strong>🪪 Amazon Cognito</strong><small>OAuth 2.0 client credentials</small></div><div class="arrow" data-arrow="3">↓</div>
+<div class="node" data-node="4"><strong>🔌 MCP Client — Strands</strong><small>Connects and initializes MCP session</small></div><div class="arrow" data-arrow="4">↓</div>
+<div class="node" data-node="5"><strong>📋 AgentCore Gateway</strong><small>MCP tools/list → tool definitions</small></div><div class="arrow" data-arrow="5">↓</div>
+<div class="node" data-node="6"><strong>🧠 Amazon Bedrock FM</strong><small>Receives prompt and available tools</small></div></section>
+<section><div class="coltitle">Tool execution and response</div>
+<div class="node" data-node="7"><strong>🎯 LLM tool selection</strong><small>Chooses list_attractions + arguments</small></div><div class="arrow" data-arrow="7">↓</div>
+<div class="node" data-node="8"><strong>🔌 MCP tools/call</strong><small>Strands sends selected tool request</small></div><div class="arrow" data-arrow="8">↓</div>
+<div class="node" data-node="9"><strong>🛡️ AgentCore Gateway</strong><small>Routes using Gateway IAM role</small></div><div class="arrow" data-arrow="9">↓</div>
+<div class="node" data-node="10"><strong>λ Attractions Lambda</strong><small>Executes list_attractions</small></div><div class="arrow" data-arrow="10">↓</div>
+<div class="node" data-node="11"><strong>↩️ Tool result → Bedrock</strong><small>Strands returns tool output to model</small></div><div class="arrow" data-arrow="11">↓</div>
+<div class="node" data-node="12"><strong>✅ Final response</strong><small>Lambda returns answer and metrics</small></div></section></div>
+<section class="card"><div class="detailhead"><div><div class="eyebrow" id="owner">Ready</div><h2 id="title">Start the simulation</h2></div><div class="note" id="number">—</div></div><p id="description">Follow the request through authentication, MCP discovery, model tool selection, remote execution and the final answer.</p><div class="eyebrow">Technical explanation</div><div id="technical" class="technical"></div><div class="eyebrow" id="payload-label">Message / operation</div><div class="code" id="payload">Press Play or Next to begin.</div>
+<div class="implementation">
+  <div class="eyebrow">AWS services involved</div><div id="aws-services" class="technical"></div>
+  <div class="eyebrow">Terraform resources and definition files</div><div id="terraform-resources" class="technical"></div>
+  <div class="eyebrow">Important implementation code</div><pre id="implementation-code" class="code"></pre>
+</div><div class="controls"><button id="prev" disabled>← Previous</button><button id="play" class="primary">▶ Play</button><button id="next">Next →</button><button id="reset">↺ Reset</button></div><div class="note" id="playhint">Manual step mode · Auto-advance every 6 seconds</div></section>
+<section class="card"><div class="eyebrow">What to remember</div><div class="takeaway" id="takeaway">The MCP server exposes tools. The LLM chooses tools. Strands orchestrates execution.</div></section><footer>Self-contained HTML document. No external libraries, network access or AWS credentials are required. Open it in a browser; use Print → Save as PDF for a static copy.</footer>
+</main><script>
+(()=>{const S=[
+['The user submits a request','User','The user asks FlexLab to list attractions in Seattle. The request is sent to the agent Lambda.','POST /invoke (conceptual)\n{\n  "prompt": "List the Seattle attractions using the Gateway."\n}','The user describes the desired outcome, not the backend implementation.'],
+['Strands receives the prompt','Agent Lambda','handler.py validates the prompt, starts its execution timer and prepares the agent workflow.','prompt = event.get("prompt")\n# Validate 1–4000 characters\nstart = time.monotonic()','The Lambda hosts the Strands agent. It is not the MCP server.'],
+['Retrieve the Cognito secret','AWS Systems Manager','The Lambda reads the encrypted OAuth client secret from Parameter Store using its IAM execution role.','ssm.get_parameter(\n  Name=COGNITO_SECRET_PARAMETER,\n  WithDecryption=True\n)','SSM protects the secret at rest. The Lambda needs ssm:GetParameter permission.'],
+['Authenticate the MCP client','Amazon Cognito','The MCP client uses the Cognito app client ID and secret to obtain an OAuth access token with the Gateway scope.','OAuth 2.0 client_credentials\nscope: agentic-lab/gateway.invoke\n\nAccess token: JWT','Cognito issues the token; the Gateway validates it. The client secret is not sent as a tool argument.'],
+['Initialize the MCP session','Strands MCPClient','MCPClient connects to the Gateway over Streamable HTTP and performs MCP initialization.','MCP initialize\n→ server capabilities\n← initialize result\n\nProtocol: MCP over Streamable HTTP','The Gateway already exists as a managed service. This creates a client session; it does not deploy a server.'],
+['Discover available tools','AgentCore Gateway','Strands requests the tool catalogue. The Gateway returns tool names, descriptions and input schemas.','MCP method: tools/list\n\nExample returned tool:\nlist_attractions\n  city: string (required)','tools/list discovers metadata. It does not execute list_attractions.'],
+['Give tool definitions to Bedrock','Strands + Bedrock','Strands creates the agent with local Python tools and discovered Gateway tools. It sends the prompt and tool definitions to the model.','Agent tools =\n  flight_search\n  get_weather\n  calculate_budget\n  retrieve_knowledge\n  list_attractions (remote)','The model can only select tools made available in this interaction.'],
+['The model selects a tool','Amazon Bedrock FM','The model determines that listing attractions requires list_attractions and generates structured arguments.','Illustrative tool selection:\n{\n  "name": "list_attractions",\n  "arguments": { "city": "Seattle" }\n}','The model chooses the tool and proposes arguments. It does not execute the Lambda itself.'],
+['Strands calls the MCP tool','Strands MCPClient','Strands dispatches the selected tool call. The MCP client sends tools/call to the Gateway.','MCP method: tools/call\n{\n  "name": "list_attractions",\n  "arguments": { "city": "Seattle" }\n}','This is actual tool execution, unlike the earlier tools/list discovery.'],
+['Gateway authorizes and routes','AgentCore Gateway','The Gateway validates the caller token and routes the request to its Lambda target. Its execution role authorizes lambda:InvokeFunction.','JWT authorization\n       ↓\nGateway target: attractions\n       ↓\nIAM: lambda:InvokeFunction','Cognito authenticates the MCP caller; IAM authorizes the Gateway to invoke Lambda.'],
+['Attractions Lambda executes','AWS Lambda','The backend Lambda runs its business logic and returns Seattle attractions data to the Gateway.','Illustrative result:\n[\n  "Space Needle",\n  "Pike Place Market",\n  "Museum of Pop Culture"\n]','The backend Lambda implements the tool. The Gateway routes the request.'],
+['Tool result returns to Bedrock','Strands + Bedrock','The Gateway returns the MCP result to Strands. Strands passes it to the model to formulate a user-facing response.','Tool result\n     ↓\nMCP client / Strands\n     ↓\nBedrock model','The model can formulate an answer or request further tool calls.'],
+['The agent returns its answer','Agent Lambda','Strands finishes the run. handler.py extracts the answer and metrics, then returns them from Lambda.','{\n  "answer": "Here are some attractions...",\n  "latency_ms": 4486,\n  "metrics": {\n    "total_cycles": 2,\n    "tools": ["attractions___list_attractions"]\n  }\n}','The user receives a final response. Metrics help inspect latency, model usage and tool selection.']
+];
+const D=[
+`ENTRY POINT — AWS Lambda invocation
+The caller invokes agentic-lab-dev-agent with an event containing a prompt. In your test, the AWS CLI sends JSON using aws lambda invoke. Lambda creates or reuses an execution environment and calls handler(event, context).
+
+Relevant handler logic:
+prompt = event.get("prompt")
+if not isinstance(prompt, str) or not 1 <= len(prompt) <= 4000:
+    raise ValueError("prompt must contain 1–4000 characters")
+start = time.monotonic()
+
+Input validation rejects missing, non-string or excessively long prompts before model execution. The timer measures the overall handler duration.`,
+`AGENT ORCHESTRATION STARTS
+The Lambda is the application entry point. It prepares credentials, connects to the remote MCP server, discovers tools, creates the Strands Agent and submits the prompt. It does not decide which business tool to call.
+
+Relevant flow:
+start timer → read secret → connect MCP → discover tools → create Agent → agent(prompt)
+
+The Lambda execution role is the AWS identity used for SSM and Bedrock permissions. It is separate from the Cognito application identity used to authenticate to the Gateway.`,
+`SECRET RETRIEVAL — SSM PARAMETER STORE
+The client secret is stored as a SecureString parameter:
+ /agentic-lab/dev/agentcore/cognito-client-secret
+
+The agent Lambda calls SSM GetParameter with WithDecryption=True. AWS decrypts the SecureString for an authorized caller. The Lambda role has ssm:GetParameter permission scoped to this parameter ARN.
+
+Security: do not hardcode the secret or print it in logs. Terraform also stores sensitive resource values in state, so protect the state file and its access.`,
+`OAUTH 2.0 CLIENT CREDENTIALS
+The MCP client authenticates as an application, not as an individual person. It uses the Cognito app-client ID and secret to request an access token from the Cognito token endpoint, with scope:
+ agentic-lab/gateway.invoke
+
+Cognito issues an access token (JWT). The MCP SDK handles the client-credentials flow. The Gateway is configured with Cognito's discovery URL, the allowed client ID and the allowed scope, and validates the token on protected requests.
+
+This token authenticates/authorizes the client to call the Gateway. It does not give the Gateway permission to invoke arbitrary AWS resources.`,
+`MCP INITIALIZATION — CLIENT/SERVER HANDSHAKE
+MCPClient opens a Streamable HTTP connection to the Gateway /mcp endpoint. MCP initialization exchanges protocol version and supported capabilities; the client then sends the initialized notification.
+
+Conceptual sequence:
+ initialize request
+ initialize result (server capabilities)
+ notifications/initialized
+
+Initialization confirms that the client and server can speak MCP. It is not the tool catalogue request and does not execute a business tool. The Gateway is already deployed as a managed AWS service; the Lambda is opening a client session.`,
+`TOOLS/LIST — DISCOVERY, NOT EXECUTION
+Strands calls list_tools_sync(), which sends the MCP tools/list request. The Gateway returns available tool names, descriptions and JSON input schemas from its configured targets.
+
+Simplified example:
+name: list_attractions
+description: Returns Seattle attractions
+inputSchema:
+  type: object
+  properties:
+    city: { type: string }
+  required: [city]
+
+The schema tells the model what the tool does and which arguments it needs. No attractions Lambda is invoked by tools/list; this operation only retrieves metadata.`,
+`REGISTER TOOLS AND CALL BEDROCK
+Your handler combines local Python tools with remote Gateway tools:
+Local: flight_search, get_weather,
+       calculate_budget, retrieve_knowledge
+Remote: list_attractions (from Gateway)
+
+Strands adapts these tools into the tool format used by the Bedrock model. The model receives the user prompt, system instructions, tool names, descriptions and input schemas. It does not receive the backend Lambda source code.
+
+This shared tool catalogue lets the model reason over local and remote capabilities in one agent run.`,
+`MODEL TOOL SELECTION
+The Bedrock foundation model interprets the request and decides whether a tool is needed. For this request, it can select list_attractions and generate city="Seattle".
+
+Illustrative tool-use decision:
+tool: list_attractions
+arguments: {"city": "Seattle"}
+
+The exact internal response format depends on the Bedrock/Strands integration. The model proposes a structured call; Strands receives that decision and dispatches it. The model does not itself open an HTTP connection or invoke Lambda.`,
+`TOOLS/CALL — ACTUAL MCP INVOCATION
+Strands dispatches the selected tool through its registered MCP tool wrapper. The MCP client sends a tools/call request to the Gateway, containing the tool name and arguments.
+
+Conceptual request:
+method: tools/call
+params:
+  name: list_attractions
+  arguments:
+    city: Seattle
+
+This is the actual business-tool invocation. It is different from tools/list, which only returned the catalogue. The MCP client handles the protocol transport and response.`,
+`GATEWAY AUTHORIZATION AND TARGET ROUTING
+The Gateway validates the caller's Cognito JWT using its CUSTOM_JWT authorizer. It then maps the tool to the configured attractions target.
+
+The Gateway assumes its own IAM execution role, which has lambda:InvokeFunction permission scoped to the attractions Lambda ARN.
+
+There are separate security boundaries:
+1. Cognito JWT: may this client call the Gateway?
+2. Gateway IAM role: may the Gateway invoke this Lambda?
+3. Lambda execution role: what may the running Lambda access?
+
+These identities have different jobs and should not be confused.`,
+`BACKEND BUSINESS LOGIC
+The attractions Lambda receives the mapped input and runs its handler. In this lab it returns static sample Seattle attractions: Space Needle, Pike Place Market and Museum of Pop Culture.
+
+The Gateway target integration translates between the MCP tool request and the Lambda invocation/response. In a production system the Lambda could query DynamoDB, call a partner API or apply business rules.
+
+The Lambda is not the MCP server in this design. It is the backend implementation behind a tool exposed by the Gateway.`,
+`RESULT RETURNS TO THE AGENT
+The Attractions Lambda returns its result. The Gateway sends the result back as an MCP tool response over the Streamable HTTP connection. Strands receives it and adds it to the agent's conversation with the model.
+
+The model can now generate a grounded answer. If the task requires more work, it can request another tool call; Strands executes it and returns that result too.
+
+An agent run can therefore involve multiple model/tool cycles. A cycle is not the same thing as an MCP server or Lambda invocation count.`,
+`FINAL RESPONSE AND METRICS
+After the model produces its final answer, Strands returns the result to handler.py. The handler extracts the answer, reads the metrics summary and returns JSON from Lambda.
+
+Your successful test reported the remote tool name attractions___list_attractions, two model cycles and about 4.5 seconds latency. Metrics can include latency, token usage, cycle count and tool usage.
+
+Important: tool_usage confirms the tool name, but does not by itself prove the exact arguments. Use logs or tracing if you need argument-level evidence.`
+];
+
+
+const X=[
+{
+aws:"No AWS service is required for the human request itself. The caller invokes the agent Lambda through the AWS Lambda Invoke API (the test harness uses AWS CLI).",
+tf:"No dedicated Terraform resource represents the user or CLI caller. The receiving function is aws_lambda_function.lab[\"agent\"]. Its function name is exposed by output \"functions\" in terraform/main.tf.",
+file:"terraform/main.tf\nscripts/test-agent-rag.sh (or the project test script used to invoke Lambda)",
+code:"aws lambda invoke \\\n  --function-name \"$FUNCTION\" \\\n  --cli-binary-format raw-in-base64-out \\\n  --payload '{\"prompt\":\"List the Seattle attractions using the Gateway.\"}' \\\n  response.json\n\n# Lambda handler receives:\nevent[\"prompt\"]"
+},
+{
+aws:"AWS Lambda — agentic-lab-dev-agent. CloudWatch Logs receives the function's application logs. IAM supplies the execution role used by the function.",
+tf:"aws_lambda_function.lab[\"agent\"]\naws_iam_role.lambda[\"agent\"]\naws_iam_role_policy.lambda[\"agent\"]\naws_cloudwatch_log_group.lambda[\"agent\"]",
+file:"terraform/main.tf\nsrc/agent/handler.py",
+code:"resource \"aws_lambda_function\" \"lab\" {\n  for_each      = local.functions\n  function_name = \"${var.prefix}-${each.key}\"\n  runtime       = \"python3.12\"\n  handler       = \"handler.handler\"\n  filename      = \"${path.module}/../build/${each.key}.zip\"\n  timeout       = each.value\n}\n\n# src/agent/handler.py\ndef handler(event, context):\n    prompt = event.get(\"prompt\")\n    if not isinstance(prompt, str) or not 1 <= len(prompt) <= 4000:\n        raise ValueError(\"prompt must contain 1–4000 characters\")"
+},
+{
+aws:"AWS Systems Manager Parameter Store stores the OAuth client secret as a SecureString. AWS KMS encrypts/decrypts SecureString values (using the AWS-managed key unless a customer-managed key is configured). The agent Lambda execution role authorizes GetParameter.",
+tf:"aws_ssm_parameter.cognito_client_secret\nAn IAM policy attached to aws_iam_role.lambda[\"agent\"] grants ssm:GetParameter on this parameter ARN. The exact policy label should be read from the current agentcore_phase3.tf definition.",
+file:"terraform/agentcore_phase3.tf\nsrc/agent/handler.py",
+code:"secret = boto3.client(\"ssm\").get_parameter(\n    Name=os.environ[\"COGNITO_SECRET_PARAMETER\"],\n    WithDecryption=True,\n)[\"Parameter\"][\"Value\"]\n\n# Terraform parameter (conceptual shape)\nresource \"aws_ssm_parameter\" \"cognito_client_secret\" {\n  name  = \"/agentic-lab/dev/agentcore/cognito-client-secret\"\n  type  = \"SecureString\"\n  value = var.cognito_client_secret\n}"
+},
+{
+aws:"Amazon Cognito User Pools provides the OAuth 2.0 token endpoint. The M2M app client uses client_credentials and the custom resource-server scope agentic-lab/gateway.invoke. No Cognito Identity Pool is involved.",
+tf:"aws_cognito_user_pool.m2m\naws_cognito_user_pool_domain.m2m\naws_cognito_resource_server.gateway\naws_cognito_user_pool_client.m2m",
+file:"terraform/agentcore_phase3.tf\nsrc/agent/handler.py (MCPClient auth configuration)",
+code:"resource \"aws_cognito_resource_server\" \"gateway\" {\n  identifier   = \"agentic-lab\"\n  user_pool_id = aws_cognito_user_pool.m2m.id\n  scope {\n    scope_name = \"gateway.invoke\"\n    scope_description = \"Invoke the AgentCore MCP gateway\"\n  }\n}\n\n# Scope requested by the MCP client:\nscopes = [\"agentic-lab/gateway.invoke\"]"
+},
+{
+aws:"Amazon Bedrock AgentCore Gateway is the remote MCP server endpoint. The Strands MCPClient is application code running inside the agent Lambda; it is not a separately provisioned AWS service.",
+tf:"No Terraform resource is created for the MCP client/session. The endpoint comes from aws_bedrockagentcore_gateway.main.gateway_url. The Gateway itself is aws_bedrockagentcore_gateway.main.",
+file:"terraform/agentcore_phase3.tf\nsrc/agent/handler.py",
+code:"with MCPClient(\n    url=os.environ[\"MCP_SERVER_URL\"],\n    auth={\n        \"client_id\": os.environ[\"COGNITO_CLIENT_ID\"],\n        \"client_secret\": secret,\n        \"scopes\": [os.environ[\"MCP_SCOPE\"]],\n    },\n    application_name=\"flexlab-travel-agent\",\n    application_version=\"1.0.0\",\n    startup_timeout=15,\n) as mcp_client:\n    # Session is opened and closed by the context manager\n    ..."
+},
+{
+aws:"Amazon Bedrock AgentCore Gateway exposes the configured MCP tool catalogue. The target definition tells the Gateway that list_attractions is backed by the Attractions Lambda and supplies its JSON input schema.",
+tf:"aws_bedrockagentcore_gateway.main\naws_bedrockagentcore_gateway_target.attractions",
+file:"terraform/agentcore_phase3.tf\nsrc/agent/handler.py",
+code:"gateway_tools = mcp_client.list_tools_sync()\n\n# Gateway target's key Terraform shape:\nresource \"aws_bedrockagentcore_gateway_target\" \"attractions\" {\n  gateway_identifier = aws_bedrockagentcore_gateway.main.gateway_id\n  name               = \"attractions\"\n  # target_configuration maps MCP tool schema\n  # to the Attractions Lambda ARN\n}\n\n# list_tools_sync() performs MCP tools/list;\n# it discovers schemas, it does not call the business Lambda."
+},
+{
+aws:"Amazon Bedrock Runtime hosts the foundation model invoked by Strands. AWS IAM authorizes bedrock:InvokeModel (and optionally InvokeModelWithResponseStream). The agent also has local Python tools and a separate Bedrock Knowledge Bases retrieval tool.",
+tf:"aws_iam_role_policy.lambda[\"agent\"] grants Bedrock model invocation. The model itself is an AWS-managed foundation model and is not created by a Terraform resource. The KB resources belong to the knowledge-base Terraform definitions: aws_bedrockagent_knowledge_base.knowledge and aws_bedrockagent_data_source.knowledge.",
+file:"terraform/main.tf (Lambda role/model permissions)\nTerraform file containing aws_bedrockagent_knowledge_base.knowledge and aws_bedrockagent_data_source.knowledge (locate by resource label)\nsrc/agent/handler.py\nsrc/agent/knowledge_tools.py",
+code:"agent = Agent(\n    model=BedrockModel(\n        model_id=os.environ[\"MODEL_ID\"],\n        max_tokens=1024,\n        temperature=0.1,\n    ),\n    tools=[\n        tool(flight_search),\n        tool(get_weather),\n        tool(calculate_budget),\n        tool(retrieve_knowledge),\n        *gateway_tools,\n    ],\n    callback_handler=None,\n)\n\n# KB retrieval is a separate tool path:\nclient = boto3.client(\"bedrock-agent-runtime\")\nresult = client.retrieve(knowledgeBaseId=..., retrievalQuery={\"text\": query}, ...)"
+},
+{
+aws:"Amazon Bedrock foundation model performs tool selection. This is model inference, not a separate AWS resource. Strands supplies the tool definitions and handles the model's structured tool-use response.",
+tf:"No dedicated Terraform resource for a single tool-selection decision. The model access policy is aws_iam_role_policy.lambda[\"agent\"]. The deployed agent is aws_lambda_function.lab[\"agent\"].",
+file:"terraform/main.tf\nsrc/agent/handler.py",
+code:"# Strands makes the tool catalogue available to the model\nagent = Agent(\n    model=BedrockModel(model_id=os.environ[\"MODEL_ID\"]),\n    tools=[tool(flight_search), tool(get_weather),\n           tool(calculate_budget), tool(retrieve_knowledge),\n           *gateway_tools],\n)\n\n# The model may return a structured tool-use request;\n# Strands, not the model, dispatches the tool."
+},
+{
+aws:"The MCP client in the agent Lambda sends the tools/call request to the AgentCore Gateway over HTTPS using Streamable HTTP. Cognito's access token accompanies the protected request.",
+tf:"No new Terraform resource is created for each call. The relevant provisioned resources are aws_bedrockagentcore_gateway.main and aws_cognito_user_pool_client.m2m; the Gateway URL and OAuth settings are injected into the agent Lambda environment.",
+file:"terraform/agentcore_phase3.tf\nterraform/main.tf (agent Lambda environment variables)\nsrc/agent/handler.py",
+code:"MCP_SERVER_URL           = aws_bedrockagentcore_gateway.main.gateway_url\nCOGNITO_CLIENT_ID        = aws_cognito_user_pool_client.m2m.id\nCOGNITO_SECRET_PARAMETER = aws_ssm_parameter.cognito_client_secret.name\nMCP_SCOPE                = \"agentic-lab/gateway.invoke\"\n\n# Strands invokes the discovered MCP tool wrapper\n# after the model selects it."
+},
+{
+aws:"AgentCore Gateway validates the Cognito JWT with its CUSTOM_JWT authorizer. It then assumes its Gateway IAM role to invoke only the configured Attractions Lambda. These are two separate authorization checks.",
+tf:"aws_bedrockagentcore_gateway.main (CUSTOM_JWT authorizer)\naws_iam_role.gateway\naws_iam_role_policy.gateway_invoke\naws_bedrockagentcore_gateway_target.attractions",
+file:"terraform/agentcore_phase3.tf",
+code:"resource \"aws_bedrockagentcore_gateway\" \"main\" {\n  name           = \"agentic-lab-dev-agentcore-gateway\"\n  protocol_type  = \"MCP\"\n  authorizer_type = \"CUSTOM_JWT\"\n  authorizer_configuration {\n    custom_jwt_authorizer {\n      discovery_url  = aws_cognito_user_pool.m2m.endpoint\n      allowed_clients = [aws_cognito_user_pool_client.m2m.id]\n      allowed_scopes  = [\"agentic-lab/gateway.invoke\"]\n    }\n  }\n}\n\n# Gateway role policy grants lambda:InvokeFunction\n# only on the Attractions Lambda ARN."
+},
+{
+aws:"AWS Lambda runs the Attractions backend. CloudWatch Logs stores its logs. IAM gives the function its execution identity; the Gateway's role is the principal allowed to invoke it.",
+tf:"aws_lambda_function.attractions\naws_iam_role.attractions\naws_iam_role_policy.attractions_logs\naws_cloudwatch_log_group.attractions\naws_iam_role_policy.gateway_invoke (invocation permission on the Gateway role)",
+file:"terraform/agentcore_phase3.tf\nsrc/agentcore/attractions/handler.py (use the actual handler path in the repository)",
+code:"resource \"aws_lambda_function\" \"attractions\" {\n  function_name = \"agentic-lab-dev-agentcore-attractions\"\n  runtime       = \"python3.12\"\n  handler       = \"handler.handler\"\n  architectures = [\"arm64\"]\n  filename      = \"${path.module}/../build/attractions.zip\"\n  role          = aws_iam_role.attractions.arn\n}\n\n# Backend returns sample Seattle places:\nreturn {\"attractions\": [\n    \"Space Needle\",\n    \"Pike Place Market\",\n    \"Museum of Pop Culture\"\n]}"
+},
+{
+aws:"AgentCore Gateway returns the Lambda result as an MCP tool result over Streamable HTTP. Strands adds the result to the conversation and invokes Bedrock again if it needs to compose or continue the answer.",
+tf:"No additional infrastructure resource is created for the response. The path uses aws_bedrockagentcore_gateway.main, aws_bedrockagentcore_gateway_target.attractions and aws_lambda_function.attractions.",
+file:"terraform/agentcore_phase3.tf\nsrc/agent/handler.py",
+code:"# Conceptual response path:\nAttractions Lambda result\n    → AgentCore Gateway\n    → MCP tools/call result\n    → Strands tool result\n    → Bedrock model\n\n# MCPClient context remains active while the\n# agent processes the tool result."
+},
+{
+aws:"AWS Lambda returns the final payload to the invoker. CloudWatch Logs captures execution logs. The returned metrics are generated by Strands and handler.py; they are not a separate AWS service.",
+tf:"aws_lambda_function.lab[\"agent\"]\naws_cloudwatch_log_group.lambda[\"agent\"]\naws_iam_role_policy.lambda[\"agent\"]",
+file:"terraform/main.tf\nsrc/agent/handler.py\nscripts/test-agent-rag.sh",
+code:"result = agent(prompt)\nmetrics = result.metrics.get_summary()\nreturn {\n    \"answer\": str(result),\n    \"latency_ms\": round((time.monotonic() - start) * 1000),\n    \"metrics\": {\n        \"total_cycles\": metrics.get(\"total_cycles\"),\n        \"accumulated_usage\": metrics.get(\"accumulated_usage\"),\n        \"tools\": list(metrics.get(\"tool_usage\", {})),\n    },\n}"
+}
+];
+
+let i=-1,t=null;const $=x=>document.getElementById(x);function stop(){if(t){clearInterval(t);t=null}}function render(){document.querySelectorAll('[data-node]').forEach(n=>{let k=+n.dataset.node;n.classList.toggle('active',k===i);n.classList.toggle('done',i>=0&&k<i)});document.querySelectorAll('[data-arrow]').forEach(a=>a.classList.toggle('lit',i>=0&&+a.dataset.arrow<i));$('step-label').textContent=`Step ${i+1} of 13`;$('pct').textContent=Math.round((i+1)/13*100)+'%';$('bar').style.width=((i+1)/13*100)+'%';$('prev').disabled=i<=0;$('next').disabled=i>=12;$('owner').textContent=i<0?'Ready':S[i][1];$('title').textContent=i<0?'Start the simulation':S[i][0];$('number').textContent=i<0?'—':`${i+1} / 13`;$('description').textContent=i<0?'Follow the request through authentication, MCP discovery, model tool selection, remote execution and the final answer.':S[i][2];$('technical').textContent=i<0?'Each step includes implementation context, relevant code or protocol behavior, and the security boundary involved. Select Next to explore the details.':D[i];$('payload').textContent=i<0?'Press Play or Next to begin.':S[i][3];$('aws-services').textContent=i<0?'Select a step to see the AWS services involved.':X[i].aws;$('terraform-resources').textContent=i<0?'Select a step to see Terraform resource addresses and the files that define them.':X[i].tf+'\\n\\nDefinition files:\\n'+X[i].file;$('implementation-code').textContent=i<0?'Select a step to see the most relevant Terraform or Python code.':X[i].code;$('takeaway').textContent=i<0?'The MCP server exposes tools. The LLM chooses tools. Strands orchestrates execution.':S[i][4];$('play').textContent=t?'Ⅱ Pause':i===12?'↻ Replay':'▶ Play';$('playhint').textContent=t?'Playing automatically · 6 seconds per step':'Manual step mode · Auto-advance every 6 seconds'}function go(k){i=Math.max(0,Math.min(12,k));render();if(i===12)stop()}$('next').onclick=()=>{stop();if(i<12)go(i+1)};$('prev').onclick=()=>{stop();if(i>0)go(i-1)};$('reset').onclick=()=>{stop();i=-1;render()};$('play').onclick=()=>{if(t){stop();render();return}if(i===12)i=-1;if(i<0)go(0);t=setInterval(()=>{if(i<12)go(i+1);else{stop();render()}},6000);render()};render()})();
+</script></body></html>
