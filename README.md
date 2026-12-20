@@ -72,6 +72,7 @@ terraform-aws-agentic-ai-lab/
 │   ├── mcp-execution-flow.html       # Interactive 13-step MCP execution flow diagram
 │   ├── 09-knowledge-base.md          # Phase 2 Knowledge Base notes
 │   ├── 10-agent-rag.md               # Agent RAG integration notes
+│   ├── 11-agentic-ai-engineering-handbook.md # Concepts, AgentCore, FinOps & AWS labs guide
 │   └── 12-agent-reliability.md       # Agent reliability & evaluation notes
 └── Makefile                          # Convenience targets (build, test, plan, benchmark)
 ```
