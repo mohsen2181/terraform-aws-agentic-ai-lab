@@ -1,0 +1,3 @@
+region = "us-east-1"
+model_id = "amazon.nova-lite-v1:0"
+prefix = "agentic-lab-dev"

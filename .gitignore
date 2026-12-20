@@ -1,0 +1,27 @@
+# Build & packaging artifacts
+build/
+*.zip
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Terraform state, plans, provider cache & local vars
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+tfplan-*
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+*.bak
+
+# Local secrets, logs & benchmark outputs
+.env
+.env.*
+benchmark.jsonl
