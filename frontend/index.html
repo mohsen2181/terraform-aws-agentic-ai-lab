@@ -84,8 +84,8 @@
     .svg-node.hit { opacity:1; }
     .svg-node.hit rect { stroke:var(--green); stroke-width:2; fill:var(--greenBg); }
     .svg-edge { fill:none; stroke:var(--line); stroke-width:1.5; opacity:.25; transition:all .3s ease; }
-    .svg-edge.req { stroke:var(--accent); stroke-width:2.3; opacity:1; stroke-dasharray:6 4; animation:flowFwd .7s linear infinite; }
-    .svg-edge.res { stroke:var(--green); stroke-width:2.3; opacity:1; stroke-dasharray:6 4; animation:flowBack .7s linear infinite; }
+    .svg-edge.req { stroke:var(--accent); stroke-width:2.3; opacity:1; stroke-dasharray:6 4; animation:flowFwd 1.1s linear infinite; }
+    .svg-edge.res { stroke:var(--green); stroke-width:2.3; opacity:1; stroke-dasharray:6 4; animation:flowBack 1.1s linear infinite; }
     .svg-elbl { font-size:8.6px; fill:var(--muted); opacity:.35; font-family:ui-monospace,monospace; transition:opacity .3s ease; }
     .svg-elbl.active { opacity:1; fill:var(--text); font-weight:600; }
     .svg-step { opacity:0; transition:opacity .25s ease; }
@@ -513,28 +513,32 @@ function animateWorkflow(nodes, steps) {
   const edgeStepMap = {};
   activeEdges.forEach((k, i) => { edgeStepMap[k] = i + 1; });
 
-  // Phase 1: Outbound Request (→)
+  // Phase 1: Outbound Request (→) — unhurried 900ms per hop
+  const REQ_STEP_MS = 900;
+  const RES_STEP_MS = 800;
+  const PAUSE_MS = 1200;
+
   $("wfPhaseLabel").textContent = "1/2 Request Flow (→)";
   LAST_TRACE.nodes.forEach((id, idx) => {
     WF_TIMERS.push(setTimeout(() => {
       const n = document.querySelector(`#wfSvg .svg-node[data-node="${id}"]`);
       if (n) n.classList.add("hit");
       activeEdges.filter(k => k.endsWith("-" + id)).forEach(k => setEdgeState(k, "req", edgeStepMap[k]));
-    }, idx * 240));
+    }, idx * REQ_STEP_MS));
   });
 
-  // Phase 2: Return Response (←)
-  const resStart = LAST_TRACE.nodes.length * 240 + 450;
+  // Phase 2: Return Response (←) — 800ms per hop after a clear pause
+  const resStart = LAST_TRACE.nodes.length * REQ_STEP_MS + PAUSE_MS;
   WF_TIMERS.push(setTimeout(() => {
     $("wfPhaseLabel").textContent = "2/2 Response Flow (←)";
     [...activeEdges].reverse().forEach((k, idx) => {
-      WF_TIMERS.push(setTimeout(() => setEdgeState(k, "res", edgeStepMap[k]), idx * 200));
+      WF_TIMERS.push(setTimeout(() => setEdgeState(k, "res", edgeStepMap[k]), idx * RES_STEP_MS));
     });
   }, resStart));
 
   WF_TIMERS.push(setTimeout(() => {
     $("wfPhaseLabel").textContent = `Completed (${LAST_TRACE.nodes.length} AWS components)`;
-  }, resStart + activeEdges.length * 200 + 300));
+  }, resStart + activeEdges.length * RES_STEP_MS + 400));
 
   const ol = $("traceSteps");
   ol.innerHTML = "";
