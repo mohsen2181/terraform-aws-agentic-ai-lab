@@ -35,6 +35,25 @@ def get_cognito_client_secret():
     return response["Parameter"]["Value"]
 
 
+_PROMPT_CACHE = {"value": None, "expires_at": 0.0}
+_PROMPT_TTL_SECONDS = 60.0
+
+
+def get_system_prompt() -> str:
+    """Load system prompt from SSM Parameter Store with a 60s in-memory cache."""
+    param_name = os.environ.get("SYSTEM_PROMPT_PARAMETER", "").strip()
+    if not param_name:
+        return SYSTEM
+    now = time.monotonic()
+    if _PROMPT_CACHE["value"] is not None and now < _PROMPT_CACHE["expires_at"]:
+        return _PROMPT_CACHE["value"]
+    response = ssm.get_parameter(Name=param_name, WithDecryption=False)
+    value = response["Parameter"]["Value"]
+    _PROMPT_CACHE["value"] = value
+    _PROMPT_CACHE["expires_at"] = now + _PROMPT_TTL_SECONDS
+    return value
+
+
 def _local_tool_catalog() -> list[dict]:
     items = [
         ("flight_search", "Local Python Tool", "agentic-lab-dev-agent", "src/agent/travel_tools.py", flight_search),
@@ -193,7 +212,7 @@ def _run_agent(payload: dict) -> dict:
                 max_tokens=1024,
                 temperature=0.1,
             ),
-            system_prompt=SYSTEM,
+            system_prompt=get_system_prompt(),
             tools=tools_list,
             session_manager=session_manager,
             conversation_manager=conversation_manager,

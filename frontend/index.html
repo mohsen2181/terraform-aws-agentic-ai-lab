@@ -135,7 +135,7 @@
       <input id="password" type="password" placeholder="Password" autocomplete="current-password" />
       <button id="loginBtn">Sign In</button>
     </div>
-    <div class="sub" style="margin-top:6px">API Gateway validates your Human JWT at the edge and binds your verified <code>sub</code> as <code>actor_id</code>.</div>
+    <div class="sub" style="margin-top:6px">API Gateway validates your Human JWT (before Lambda runs) and binds your verified <code>sub</code> as <code>actor_id</code>.</div>
     <div id="authErr" class="err"></div>
   </section>
 
@@ -526,7 +526,7 @@ function buildDetailedTrace(data) {
   const mode = data.trace?.tool_profile || MODE;
   if (mode === "discover") {
     return [
-      "1. [Auth] Browser sent Human Cognito JWT → API Gateway validated JWT at the edge and invoked agentic-lab-dev-agent.",
+      "1. [Auth] Browser sent Human Cognito JWT → API Gateway validated JWT (before Lambda runs) and invoked agentic-lab-dev-agent.",
       "2. [Local Tool Exposure] Inside agentic-lab-dev-agent, Python inspect/Strands read signatures & docstrings from travel_tools.py and knowledge_tools.py (4 local tools).",
       "3. [M2M Auth] Agent Lambda read the Cognito M2M client secret from SSM Parameter Store and obtained a scoped OAuth JWT (agentic-lab/gateway.invoke) from Cognito M2M.",
       `4. [MCP Discovery — NOT Execution] Strands MCPClient.list_tools_sync() called MCP tools/list on AgentCore Gateway (which exposes the Terraform tool_schema JSON) → discovered ${(data.mcp_tools || []).length} remote MCP tools. Attractions Lambda did NOT run and 0 Bedrock tokens were spent.`,
@@ -535,7 +535,7 @@ function buildDetailedTrace(data) {
   }
   if (mode === "direct") {
     return [
-      "1. [Auth & Routing] Browser sent Human Cognito JWT → API Gateway validated JWT at the edge and routed POST /direct to lightweight agentic-lab-dev-direct (256 MB, pure boto3 — NO Strands SDK).",
+      "1. [Auth & Routing] Browser sent Human Cognito JWT → API Gateway validated JWT (before Lambda runs) and routed POST /direct to lightweight agentic-lab-dev-direct (256 MB, pure boto3 — NO Strands SDK).",
       "2. [Direct Inference] Direct Lambda called Bedrock Nova Lite Converse API directly (1 cycle, 0 tools registered, 0 RAG, 0 MCP Gateway, 0 Memory).",
       "3. [Answer Synthesis] Bedrock Nova Lite generated the direct text response (end_turn).",
       "4. [Render] Direct Lambda returned JSON via API Gateway → Browser SPA rendered the answer and FinOps baseline telemetry."
@@ -554,7 +554,7 @@ function buildDetailedTrace(data) {
   const mcpCalled = tools.filter(t => t.includes("___"));
 
   const out = [];
-  out.push("[Auth & Identity] Browser sent Human Cognito JWT → API Gateway verified JWT at the edge and passed verified claims.sub to agentic-lab-dev-agent (handler.py forces actor_id = sub).");
+  out.push("[Auth & Identity] Browser sent Human Cognito JWT → API Gateway verified JWT (before Lambda runs) and passed verified claims.sub to agentic-lab-dev-agent (handler.py forces actor_id = sub).");
 
   if (memBackend === "agentcore") {
     out.push(`[Memory Load] AgentCoreMemoryAdapter called bedrock-agentcore ListEvents → loaded ${loadedMsgs} prior message(s) scoped to (actor_id, session_id).`);
@@ -571,9 +571,9 @@ function buildDetailedTrace(data) {
   }
 
   if (tools.length) {
-    out.push(`[FM Decision — Cycle 1] Strands sent system_prompt + user prompt + all registered tool JSON schemas (never Python code or secrets) to Bedrock Nova Lite. Nova Lite DECIDED to call [${tools.join(", ")}] and generated the structured JSON arguments (toolUse) — the FM never executes tools.`);
+    out.push(`[FM Decision — Cycle 1] Strands sent system_prompt (loaded from SSM /agentic-lab/dev/agent/system-prompt) + user prompt + all registered tool JSON schemas (never Python code or secrets) to Bedrock Nova Lite. Nova Lite DECIDED to call [${tools.join(", ")}] and generated the structured JSON arguments (toolUse) — the FM never executes tools.`);
   } else {
-    out.push(`[FM Decision] Strands sent system_prompt + user prompt + registered tool JSON schemas to Bedrock Nova Lite. Nova Lite decided NO tool was needed (cycles: ${cycles}).`);
+    out.push(`[FM Decision] Strands sent system_prompt (loaded from SSM /agentic-lab/dev/agent/system-prompt) + user prompt + registered tool JSON schemas to Bedrock Nova Lite. Nova Lite decided NO tool was needed (cycles: ${cycles}).`);
   }
 
   if (localCalled.length) {
