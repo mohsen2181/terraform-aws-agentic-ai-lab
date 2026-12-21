@@ -23,3 +23,14 @@ class BudgetTests(unittest.TestCase):
     def test_invalid_amount(self):
         for n in (-1,float('nan'),float('inf'),1000001):
             with self.assertRaises(ValueError): calculate_budget(100,0,n)
+
+
+    def test_optional_flights_and_nightly_rate(self):
+        r1 = calculate_budget(budget=1200, hotel_nightly_rate=100, hotel_nights=3)
+        self.assertEqual(r1["hotel_total_usd"], "300")
+        self.assertEqual(r1["total_expenses_usd"], "300")
+        self.assertEqual(r1["remaining_usd"], "900")
+        r2 = calculate_budget(budget=1200, flights=350, hotel_nightly_rate=180, hotel_nights=3)
+        self.assertEqual(r2["hotel_total_usd"], "540")
+        self.assertEqual(r2["total_expenses_usd"], "890")
+        self.assertEqual(r2["remaining_usd"], "310")
