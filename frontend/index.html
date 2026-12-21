@@ -522,8 +522,81 @@ function setEdgeState(key, state, stepNum) {
   }
 }
 
-function animateWorkflow(nodes, steps, tools = []) {
-  LAST_TRACE = { nodes: nodes || [], steps: steps || [], tools: tools || [] };
+function buildDetailedTrace(data) {
+  const mode = data.trace?.tool_profile || MODE;
+  if (mode === "discover") {
+    return [
+      "1. [Auth] Browser sent Human Cognito JWT → API Gateway validated JWT at the edge and invoked agentic-lab-dev-agent.",
+      "2. [Local Tool Exposure] Inside agentic-lab-dev-agent, Python inspect/Strands read signatures & docstrings from travel_tools.py and knowledge_tools.py (4 local tools).",
+      "3. [M2M Auth] Agent Lambda read the Cognito M2M client secret from SSM Parameter Store and obtained a scoped OAuth JWT (agentic-lab/gateway.invoke) from Cognito M2M.",
+      `4. [MCP Discovery — NOT Execution] Strands MCPClient.list_tools_sync() called MCP tools/list on AgentCore Gateway (which exposes the Terraform tool_schema JSON) → discovered ${(data.mcp_tools || []).length} remote MCP tools. Attractions Lambda did NOT run and 0 Bedrock tokens were spent.`,
+      "5. [Render] Agent Lambda returned the catalog JSON via API Gateway → Browser SPA rendered both Local and MCP tool panels."
+    ];
+  }
+  if (mode === "direct") {
+    return [
+      "1. [Auth & Routing] Browser sent Human Cognito JWT → API Gateway validated JWT at the edge and routed POST /direct to lightweight agentic-lab-dev-direct (256 MB, pure boto3 — NO Strands SDK).",
+      "2. [Direct Inference] Direct Lambda called Bedrock Nova Lite Converse API directly (1 cycle, 0 tools registered, 0 RAG, 0 MCP Gateway, 0 Memory).",
+      "3. [Answer Synthesis] Bedrock Nova Lite generated the direct text response (end_turn).",
+      "4. [Render] Direct Lambda returned JSON via API Gateway → Browser SPA rendered the answer and FinOps baseline telemetry."
+    ];
+  }
+
+  const tools = data.metrics?.tools || [];
+  const cycles = data.metrics?.total_cycles ?? 1;
+  const memBackend = data.memory?.backend || "none";
+  const loadedMsgs = data.memory?.loaded_messages || 0;
+  const gwDiscovered = data.trace?.gateway_discovered || [];
+  const localReg = mode === "local" ? ["flight_search", "get_weather", "calculate_budget"]
+    : (mode === "rag" || mode === "all") ? ["flight_search", "get_weather", "calculate_budget", "retrieve_knowledge"] : [];
+  const localCalled = tools.filter(t => ["flight_search", "get_weather", "calculate_budget"].includes(t));
+  const ragCalled = tools.includes("retrieve_knowledge");
+  const mcpCalled = tools.filter(t => t.includes("___"));
+
+  const out = [];
+  out.push("[Auth & Identity] Browser sent Human Cognito JWT → API Gateway verified JWT at the edge and passed verified claims.sub to agentic-lab-dev-agent (handler.py forces actor_id = sub).");
+
+  if (memBackend === "agentcore") {
+    out.push(`[Memory Load] AgentCoreMemoryAdapter called bedrock-agentcore ListEvents → loaded ${loadedMsgs} prior message(s) scoped to (actor_id, session_id).`);
+  } else if (memBackend === "s3") {
+    out.push("[Memory Load] Strands S3SessionManager loaded prior session JSON from private S3 under agent-sessions/<actor_id>/session_<session_id>/.");
+  }
+
+  if (localReg.length) {
+    out.push(`[Local Tool Exposure & Registration] Inside agentic-lab-dev-agent, Strands tool(...) inspected Python type hints & docstrings (travel_tools.py / knowledge_tools.py) to generate JSON schemas and registered [${localReg.join(", ")}] into Agent(tools=...) — registration only, nothing executed yet.`);
+  }
+
+  if (mode === "mcp" || mode === "all") {
+    out.push(`[Remote MCP Discovery & Registration] Agent Lambda fetched the M2M secret from SSM → got an OAuth JWT from Cognito M2M → Strands MCPClient.list_tools_sync() called MCP tools/list on AgentCore Gateway (which exposes the Terraform tool_schema JSON) and registered ${gwDiscovered.length} remote tool(s) [${gwDiscovered.join(", ")}] into Agent(tools=...) — metadata discovery only, Attractions Lambda did NOT run yet.`);
+  }
+
+  if (tools.length) {
+    out.push(`[FM Decision — Cycle 1] Strands sent system_prompt + user prompt + all registered tool JSON schemas (never Python code or secrets) to Bedrock Nova Lite. Nova Lite DECIDED to call [${tools.join(", ")}] and generated the structured JSON arguments (toolUse) — the FM never executes tools.`);
+  } else {
+    out.push(`[FM Decision] Strands sent system_prompt + user prompt + registered tool JSON schemas to Bedrock Nova Lite. Nova Lite decided NO tool was needed (cycles: ${cycles}).`);
+  }
+
+  if (localCalled.length) {
+    out.push(`[Local Tool Execution] Strands (in agentic-lab-dev-agent) intercepted toolUse, EXECUTED Python function(s) [${localCalled.join(", ")}] in-process, and wrapped the output as toolResult.`);
+  }
+  if (ragCalled) {
+    out.push("[RAG Execution] Strands executed retrieve_knowledge → called Bedrock Knowledge Base H1WDG5T5IU (bedrock:Retrieve, top 3 passages from S3 Vectors) and returned passages + source filenames as untrusted data.");
+  }
+  if (mcpCalled.length) {
+    out.push(`[Remote MCP Execution] Strands MCPClient sent MCP tools/call ([${mcpCalled.join(", ")}]) with Bearer M2M JWT → AgentCore Gateway validated JWT & assumed its IAM role (lambda:InvokeFunction) → agentic-lab-dev-agentcore-attractions Lambda executed against DynamoDB (agentic-lab-dev-reservations) and returned the MCP toolResult.`);
+  }
+
+  out.push(`[Final Synthesis] Strands sent all toolResult payloads back to Bedrock Nova Lite (${cycles} total cycle(s)). Nova Lite synthesized the final human-readable answer (end_turn).`);
+
+  const memSave = memBackend === "agentcore" ? "saved clean (USER, ASSISTANT) turn via AgentCore Memory CreateEvent, "
+    : memBackend === "s3" ? "persisted session JSON to S3, " : "";
+  out.push(`[Post-Process & Render] handler.py (clean_answer) stripped any <thinking> tags, ${memSave}and returned JSON via API Gateway → Browser SPA rendered the final answer, tool badges, and FinOps telemetry.`);
+
+  return out;
+}
+
+function animateWorkflow(nodes, steps, tools = [], data = null) {
+  LAST_TRACE = { nodes: nodes || [], steps: steps || [], tools: tools || [], data };
   $("replayWfBtn").disabled = !LAST_TRACE.nodes.length;
   resetWorkflow([]);
   const localUsed = LAST_TRACE.tools.filter(t => ["flight_search", "get_weather", "calculate_budget"].includes(t));
@@ -564,7 +637,8 @@ function animateWorkflow(nodes, steps, tools = []) {
 
   const ol = $("traceSteps");
   ol.innerHTML = "";
-  LAST_TRACE.steps.forEach(s => {
+  const detailed = LAST_TRACE.data ? buildDetailedTrace(LAST_TRACE.data) : LAST_TRACE.steps;
+  detailed.forEach(s => {
     const li = document.createElement("li");
     li.textContent = s;
     ol.appendChild(li);
@@ -681,7 +755,7 @@ $("logoutBtn").onclick = () => {
 };
 
 $("closeDiscovery").onclick = () => $("discoveryPanel").classList.add("hidden");
-$("replayWfBtn").onclick = () => { if (LAST_TRACE) animateWorkflow(LAST_TRACE.nodes, LAST_TRACE.steps, LAST_TRACE.tools); };
+$("replayWfBtn").onclick = () => { if (LAST_TRACE) animateWorkflow(LAST_TRACE.nodes, LAST_TRACE.steps, LAST_TRACE.tools, LAST_TRACE.data); };
 $("clearLogBtn").onclick = () => {
   RUN_COUNT = 0;
   $("finopsBody").innerHTML = '<tr><td colspan="10" class="sub">Log cleared. Run prompts to compare modes.</td></tr>';
@@ -715,7 +789,7 @@ $("discoverBtn").onclick = async () => {
         <pre>${JSON.stringify(t.input_schema, null, 2)}</pre>
       </div>`).join("");
     $("discoveryPanel").classList.remove("hidden");
-    animateWorkflow(data.trace?.impacted_nodes, data.trace?.steps, data.metrics?.tools || []);
+    animateWorkflow(data.trace?.impacted_nodes, data.trace?.steps, data.metrics?.tools || [], data);
   } catch (e) {
     $("chatErr").textContent = e.message;
   } finally {
@@ -748,7 +822,7 @@ $("sendBtn").onclick = async () => {
     if (!r.ok) throw new Error(data.error || data.message || `HTTP ${r.status}`);
     const ans = (data.answer && data.answer.trim()) ? data.answer : "No answer text was returned.";
     addMessage("bot", ans, data);
-    animateWorkflow(data.trace?.impacted_nodes, data.trace?.steps, data.metrics?.tools || []);
+    animateWorkflow(data.trace?.impacted_nodes, data.trace?.steps, data.metrics?.tools || [], data);
     addFinOpsRow(data);
   } catch (e) {
     $("chatErr").textContent = e.message;
