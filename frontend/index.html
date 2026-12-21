@@ -343,7 +343,7 @@
           <g class="svg-node" data-node="local_tools" transform="translate(12,224)">
             <rect width="146" height="46" />
             <text class="t1" x="10" y="19">🐍 Local Tools</text>
-            <text class="t2" x="10" y="34">flights / NWS / budget</text>
+            <text id="localToolsSub" class="t2" x="10" y="34">flights / NWS / budget</text>
           </g>
 
           <g class="svg-node" data-node="kb_rag" transform="translate(174,224)">
@@ -367,7 +367,7 @@
           <g class="svg-node" data-node="attractions_lambda" transform="translate(348,298)">
             <rect width="160" height="48" />
             <text class="t1" x="10" y="20">λ Attractions Lambda</text>
-            <text class="t2" x="10" y="35">list / reserve / cancel</text>
+            <text id="attractionsSub" class="t2" x="10" y="35">list / reserve / cancel</text>
           </g>
 
           <g class="svg-node" data-node="dynamodb" transform="translate(348,366)">
@@ -490,6 +490,8 @@ function resetWorkflow(pulseNodes = []) {
   });
   document.querySelectorAll("#wfSvg .svg-elbl").forEach(l => l.classList.remove("active"));
   document.querySelectorAll("#wfSvg .svg-step").forEach(s => s.classList.remove("active", "res"));
+  $("localToolsSub").textContent = "flights / NWS / budget";
+  $("attractionsSub").textContent = "list / reserve / cancel";
   $("wfPhaseLabel").textContent = pulseNodes.length ? "Sending Request → ..." : "Idle";
 }
 
@@ -520,10 +522,14 @@ function setEdgeState(key, state, stepNum) {
   }
 }
 
-function animateWorkflow(nodes, steps) {
-  LAST_TRACE = { nodes: nodes || [], steps: steps || [] };
+function animateWorkflow(nodes, steps, tools = []) {
+  LAST_TRACE = { nodes: nodes || [], steps: steps || [], tools: tools || [] };
   $("replayWfBtn").disabled = !LAST_TRACE.nodes.length;
   resetWorkflow([]);
+  const localUsed = LAST_TRACE.tools.filter(t => ["flight_search", "get_weather", "calculate_budget"].includes(t));
+  const mcpUsed = LAST_TRACE.tools.filter(t => t.includes("___")).map(t => t.split("___").pop());
+  if (localUsed.length) $("localToolsSub").textContent = "called: " + localUsed.join(", ");
+  if (mcpUsed.length) $("attractionsSub").textContent = "called: " + mcpUsed.join(", ");
   const nodeSet = new Set(LAST_TRACE.nodes);
   const activeEdges = EDGE_PAIRS.filter(([a, b]) => nodeSet.has(a) && nodeSet.has(b)).map(([a, b]) => `${a}-${b}`);
   const edgeStepMap = {};
@@ -675,7 +681,7 @@ $("logoutBtn").onclick = () => {
 };
 
 $("closeDiscovery").onclick = () => $("discoveryPanel").classList.add("hidden");
-$("replayWfBtn").onclick = () => { if (LAST_TRACE) animateWorkflow(LAST_TRACE.nodes, LAST_TRACE.steps); };
+$("replayWfBtn").onclick = () => { if (LAST_TRACE) animateWorkflow(LAST_TRACE.nodes, LAST_TRACE.steps, LAST_TRACE.tools); };
 $("clearLogBtn").onclick = () => {
   RUN_COUNT = 0;
   $("finopsBody").innerHTML = '<tr><td colspan="10" class="sub">Log cleared. Run prompts to compare modes.</td></tr>';
@@ -709,7 +715,7 @@ $("discoverBtn").onclick = async () => {
         <pre>${JSON.stringify(t.input_schema, null, 2)}</pre>
       </div>`).join("");
     $("discoveryPanel").classList.remove("hidden");
-    animateWorkflow(data.trace?.impacted_nodes, data.trace?.steps);
+    animateWorkflow(data.trace?.impacted_nodes, data.trace?.steps, data.metrics?.tools || []);
   } catch (e) {
     $("chatErr").textContent = e.message;
   } finally {
@@ -742,7 +748,7 @@ $("sendBtn").onclick = async () => {
     if (!r.ok) throw new Error(data.error || data.message || `HTTP ${r.status}`);
     const ans = (data.answer && data.answer.trim()) ? data.answer : "No answer text was returned.";
     addMessage("bot", ans, data);
-    animateWorkflow(data.trace?.impacted_nodes, data.trace?.steps);
+    animateWorkflow(data.trace?.impacted_nodes, data.trace?.steps, data.metrics?.tools || []);
     addFinOpsRow(data);
   } catch (e) {
     $("chatErr").textContent = e.message;
