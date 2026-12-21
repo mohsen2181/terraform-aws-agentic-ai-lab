@@ -1,5 +1,9 @@
 import base64
 import json
+import re
+
+VALID_ACTIONS = {"chat", "discover_tools"}
+VALID_TOOL_PROFILES = {"direct", "local", "rag", "mcp", "all"}
 
 
 def is_http_api_event(event: object) -> bool:
@@ -34,13 +38,24 @@ def parse_http_api_event(event: dict) -> dict:
     if not isinstance(body, dict):
         raise ValueError("Request body must be a JSON object")
 
+    action = str(body.get("action") or "chat").strip().lower()
+    if action not in VALID_ACTIONS:
+        raise ValueError(f"Unsupported action: {action}")
+
+    tool_profile = str(body.get("tool_profile") or "all").strip().lower()
+    if tool_profile not in VALID_TOOL_PROFILES:
+        raise ValueError(f"Unsupported tool_profile: {tool_profile}")
+
     session_id = body.get("session_id")
     # Security rule (ADR-09): ALWAYS override actor_id with verified JWT sub; never trust client body!
     return {
+        "action": action,
+        "tool_profile": tool_profile,
         "prompt": body.get("prompt"),
         "actor_id": sub.strip() if session_id is not None else None,
         "session_id": session_id,
         "memory_backend": body.get("memory_backend"),
+        "_via_http_api": True,
     }
 
 
@@ -54,7 +69,6 @@ def http_json_response(status_code: int, payload: dict) -> dict:
 
 def clean_answer(raw_text: str) -> str:
     """Strip reasoning traces and guarantee a non-empty user-facing fallback."""
-    import re
     cleaned = re.sub(r"<thinking>.*?(?:</thinking>|$)", "", str(raw_text), flags=re.S | re.I).strip()
     cleaned = re.sub(r"</?finalAnswer\s*>", "", cleaned, flags=re.I).strip()
     if not cleaned:

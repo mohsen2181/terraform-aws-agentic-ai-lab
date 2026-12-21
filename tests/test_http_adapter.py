@@ -63,5 +63,30 @@ class HttpAdapterTests(unittest.TestCase):
         self.assertNotIn("<thinking>", fallback)
 
 
+
+    def test_parses_tool_profile_and_discover_action(self):
+        event = {
+            "requestContext": {
+                "http": {"method": "POST"},
+                "authorizer": {"jwt": {"claims": {"sub": "user-1"}}},
+            },
+            "body": json.dumps({"action": "discover_tools", "tool_profile": "mcp"}),
+        }
+        parsed = parse_http_api_event(event)
+        self.assertEqual(parsed["action"], "discover_tools")
+        self.assertEqual(parsed["tool_profile"], "mcp")
+
+    def test_rejects_invalid_tool_profile(self):
+        event = {
+            "requestContext": {
+                "http": {"method": "POST"},
+                "authorizer": {"jwt": {"claims": {"sub": "user-1"}}},
+            },
+            "body": json.dumps({"prompt": "hi", "tool_profile": "invalid"}),
+        }
+        with self.assertRaises(ValueError):
+            parse_http_api_event(event)
+
+
 if __name__ == "__main__":
     unittest.main()
