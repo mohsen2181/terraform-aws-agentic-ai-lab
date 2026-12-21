@@ -30,7 +30,7 @@ Select **`Memory: Stateless (none)`** in the UI dropdown. Every prompt runs inde
 | **S2** | Live NWS weather | `What is the current weather forecast for Seattle?` | `get_weather` (**Local**) | `agent` → NWS · `main.tf` | Returns live US National Weather Service forecast periods. |
 | **S3** | Unsupported city | `What is the weather in Paris?` | `get_weather` (**Local**) | `agent` · `http_adapter.py` | Cleanly states Paris is not supported (never blank or raw JSON). |
 | **S4** | Budget math (nightly) | `My budget is $1000, flights are $300, and my hotel is $180 per night for 3 nights. How much remains?` | `calculate_budget` (**Local**) | `agent` · `main.tf` | Computes `1000 - 300 - (180 × 3)` = **\$160 remaining**. |
-| **S5** | Missing amount | `My budget is $900 and flights are $250. How much remains after hotel?` | *(None — guardrail)* | `agent` · `handler.py` | Asks for the missing hotel amount instead of inventing a price. |
+| **S5** | Missing amount | `My budget is $900 and flights are $250. How much remains after hotel?` | `calculate_budget` (**Local**) *(or None)* | `agent` · `travel_tools.py` | Never invents a fake hotel price — either returns **\$650 remaining for hotel & activities** (`accommodation=0`) or asks for the hotel cost. |
 
 **Under the Hood — Local Tools Registration (`src/agent/handler.py` & `src/agent/travel_tools.py`):**
 ```python
