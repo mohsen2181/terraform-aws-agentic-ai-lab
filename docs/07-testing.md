@@ -5,6 +5,16 @@
 
 ---
 
+## Quick Reference: Execution Modes × Memory Valid Pairings
+
+| Execution Mode Card | `Stateless (none)` | `AgentCore Memory` | `S3SessionManager` | Expected Animated Workflow Nodes |
+|---|---|---|---|---|
+| **⚡ Direct Bedrock** | Valid (1-call baseline) | *Locked / disabled* | *Locked / disabled* | `Browser → API GW → Agent → Bedrock` |
+| **🐍 Local Tools Only** | Valid | Valid | Valid | `+ Local Python Tools` (+ Memory if enabled) |
+| **📚 RAG (Bedrock KB)** | Valid | Valid | Valid | `+ Bedrock KB (RAG)` (+ Local / Memory) |
+| **🔌 MCP Gateway Only** | Valid | Valid | Valid | `+ SSM/Cognito M2M → Gateway → Attractions Lambda → DynamoDB` |
+| **🚀 Full Stack (All)** | Valid | Valid | Valid | Any combination of Local + KB RAG + MCP Gateway + Memory |
+
 ## Quick Reference: Tool Type & Ownership Map
 
 | Tool Badge in UI | Tool Type | Executed By (AWS Lambda / Service) | Source File | Terraform Definition |
@@ -20,9 +30,16 @@
 ---
 
 ## 1. Stateless (`none`) Test Cases
-Select **`Memory: Stateless (none)`** in the UI dropdown. Every prompt runs independently with zero prior history.
+Select **`Memory: 🚫 Stateless (none)`** in the UI. Every prompt runs independently with zero prior history.
 
-### 1.1 Local Python Tools (`travel_tools.py`)
+### 1.0 Tool Discovery & Direct Bedrock Baseline (No Tools / Non-RAG)
+
+| # | Use Case | UI Action / Copy-Paste Prompt | Mode & Memory | Lambda / TF | Expected Result |
+|---|---|---|---|---|---|
+| **D0** | **Live Tool & Gateway Discovery** | Click **`🔍 Discover Tools (Local + MCP)`** button in top bar | *(Any)* · **0 Bedrock tokens!** | `agent` → SSM + Cognito M2M → Gateway `tools/list` (`agentcore_phase3.tf`) | Lists **4 Local Tools** + **3 Gateway MCP Tools** (`list_attractions`, `reserve_ticket`, `cancel_ticket`) with JSON schemas in ~1.5s. Workflow lights up `Browser → API GW → Agent → SSM/Cognito M2M → Gateway`. |
+| **D1** | **Direct Bedrock (Non-RAG Baseline)** | `In two sentences, explain Amazon Bedrock and why agents use tools.` | **`⚡ Direct Bedrock`** *(Memory auto-locks to `Stateless`)* | `agent` (`_run_direct`) → Bedrock Converse (`handler.py`) | **1 cycle**, **~35–60 tokens**, lowest cost in the FinOps table. Workflow lights up only `Browser → API GW → Agent → Bedrock`. |
+
+### 1.1 Local Python Tools (`travel_tools.py`) — Select **`🐍 Local Tools Only`** + **`🚫 Stateless`**
 
 | # | Use Case | Copy-Paste Prompt | Tool & Type | Lambda / TF | Expected Result |
 |---|---|---|---|---|---|
@@ -57,8 +74,8 @@ def get_weather(city: str) -> dict:
 
 ---
 
-### 1.2 Bedrock Knowledge Base RAG (`retrieve_knowledge` — Local Tool calling Managed KB)
-Select **`Memory: Stateless (none)`** so each RAG query is evaluated cleanly without prior turns.
+### 1.2 Bedrock Knowledge Base RAG (`retrieve_knowledge`) — Select **`📚 RAG (Bedrock KB)`** + **`🚫 Stateless`**
+Selecting **`📚 RAG (Bedrock KB)`** skips AgentCore Gateway completely (faster!) and lights up **`📚 Bedrock KB (RAG)`** in the animated workflow.
 
 | # | Use Case | Copy-Paste Prompt | Tool & Type | Service / TF | Expected Result |
 |---|---|---|---|---|---|
@@ -95,7 +112,8 @@ resource "aws_bedrockagent_knowledge_base" "knowledge" {
 
 ---
 
-### 1.3 AgentCore Gateway MCP — Read-Only (`list_attractions` — Remote MCP Tool)
+### 1.3 AgentCore Gateway MCP — Read-Only (`list_attractions`) — Select **`🔌 MCP Gateway Only`** + **`🚫 Stateless`**
+Selecting **`🔌 MCP Gateway Only`** lights up **`🔐 SSM + Cognito M2M → 🔌 AgentCore Gateway → λ Attractions Lambda → 🗄️ DynamoDB`** in the animated workflow.
 
 | # | Use Case | Copy-Paste Prompt | Tool & Type | Lambda / TF | Expected Result |
 |---|---|---|---|---|---|
@@ -130,7 +148,7 @@ resource "aws_bedrockagentcore_gateway_target" "attractions" {
 
 ---
 
-### 1.4 Combined Multi-Tool Stress Test (Local RAG + Local Math + Remote MCP)
+### 1.4 Combined Multi-Tool Stress Test — Select **`🚀 Full Stack (All)`** + **`🚫 Stateless`**
 
 - **Prompt (`M1`):**
   > `What is the corporate hotel allowance per night (cite the policy file)? If my budget is $1000, flights are $300, and I stay 3 nights at the max corporate rate, how much remains? Also list the Seattle attractions and available tickets from the Gateway.`
