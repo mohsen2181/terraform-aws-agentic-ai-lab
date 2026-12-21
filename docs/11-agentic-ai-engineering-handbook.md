@@ -101,6 +101,22 @@ sequenceDiagram
     S-->>U: { answer, latency_ms, metrics }
 ```
 
+### Local Python Tools vs. Remote MCP Tools (AgentCore Gateway)
+
+A **Local Tool** is regular Python code running inside your Agent Lambda (or AgentCore Runtime), so it can make **REST/HTTP calls** (like `get_weather` calling `api.weather.gov`), **SOAP/XML**, **GraphQL/gRPC**, **AWS SDK (`boto3`)** calls (like `retrieve_knowledge`), or **deterministic math** (`calculate_budget`).
+
+| Factor | Local Python Tool | Remote MCP Tool (AgentCore Gateway) |
+|---|---|---|
+| **Where it runs** | In-process inside `agentic-lab-dev-agent` Lambda | Separate backend Lambda (`agentic-lab-dev-agentcore-attractions`) behind AgentCore Gateway |
+| **Ownership & decoupling** | Lives inside the agent's codebase & deployment ZIP | Owned and deployed independently by another backend team |
+| **Reuse across agents** | Tied to this one agent repository | Expose once → reusable by **any** MCP agent (Strands, LangGraph, CrewAI, IDE copilots) |
+| **Security blast radius** | Agent Lambda needs IAM/network access to every backend | **Strict isolation:** `agentic-lab-dev-agent` has **zero** DynamoDB IAM permissions — only `attractions` Lambda can touch DynamoDB |
+| **FinOps & latency** | **Fastest & cheapest** (no extra HTTPS/Gateway hop) | Adds a small Gateway + JWT + Lambda hop |
+| **UI badge pattern** | Plain name (e.g., `get_weather`, `calculate_budget`) | Prefixed with Gateway target (e.g., `attractions___list_attractions`) |
+
+> [!TIP]
+> **Rule of thumb:** Use **Local Tools** for small, agent-specific helpers (math, simple read-only lookups, single-team logic). Use **AgentCore Gateway (MCP)** when wrapping shared enterprise backends (databases, ERPs, legacy SOAP/REST services) that multiple agents need safely with centralized JWT auth and IAM isolation.
+
 ### Common Misconceptions (Myth vs. Reality)
 
 | Myth | Reality |
