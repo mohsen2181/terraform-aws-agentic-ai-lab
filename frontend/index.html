@@ -241,8 +241,15 @@
           <path class="svg-edge" data-edge="user-apigw" d="M 155 34 L 200 34" marker-end="url(#arrDim)" />
           <text class="svg-elbl" data-elbl="user-apigw" x="163" y="27">JWT</text>
 
-          <path class="svg-edge" data-edge="apigw-agent" d="M 355 34 L 395 34 L 395 88 L 335 88" marker-end="url(#arrDim)" />
-          <text class="svg-elbl" data-elbl="apigw-agent" x="401" y="64">sub</text>
+          <path class="svg-edge" data-edge="apigw-agent" d="M 275 56 L 260 68" marker-end="url(#arrDim)" />
+          <text class="svg-elbl" data-elbl="apigw-agent" x="275" y="65">/chat</text>
+
+          <!-- API GW -> Direct Lambda -> Bedrock (No Strands!) -->
+          <path class="svg-edge" data-edge="apigw-direct_lambda" d="M 355 34 L 428 34 L 428 68" marker-end="url(#arrDim)" />
+          <text class="svg-elbl" data-elbl="apigw-direct_lambda" x="364" y="27">/direct</text>
+
+          <path class="svg-edge" data-edge="direct_lambda-bedrock" d="M 360 112 L 315 156" marker-end="url(#arrDim)" />
+          <text class="svg-elbl" data-elbl="direct_lambda-bedrock" x="336" y="148">Direct</text>
 
           <!-- Agent -> Bedrock -->
           <path class="svg-edge" data-edge="agent-bedrock" d="M 260 112 L 260 156" marker-end="url(#arrDim)" />
@@ -263,8 +270,8 @@
           <text class="svg-elbl" data-elbl="agent-kb_rag" x="250" y="216">Retrieve</text>
 
           <!-- Agent -> SSM/Cognito -> Gateway -> Attractions -> DynamoDB (Right chain) -->
-          <path class="svg-edge" data-edge="agent-ssm_cognito" d="M 335 100 L 425 100 L 425 156" marker-end="url(#arrDim)" />
-          <text class="svg-elbl" data-elbl="agent-ssm_cognito" x="430" y="134">M2M</text>
+          <path class="svg-edge" data-edge="agent-ssm_cognito" d="M 335 100 L 348 168" marker-end="url(#arrDim)" />
+          <text class="svg-elbl" data-elbl="agent-ssm_cognito" x="348" y="128">M2M</text>
 
           <path class="svg-edge" data-edge="ssm_cognito-gateway" d="M 425 204 L 425 224" marker-end="url(#arrDim)" />
           <text class="svg-elbl" data-elbl="ssm_cognito-gateway" x="430" y="218">MCP</text>
@@ -277,10 +284,12 @@
 
           <!-- Dynamic Step Number Badges on Arrows -->
           <g class="svg-step" data-step="user-apigw" transform="translate(178,43)"><circle r="8"/><text>1</text></g>
-          <g class="svg-step" data-step="apigw-agent" transform="translate(384,60)"><circle r="8"/><text>2</text></g>
+          <g class="svg-step" data-step="apigw-agent" transform="translate(260,60)"><circle r="8"/><text>2</text></g>
+          <g class="svg-step" data-step="apigw-direct_lambda" transform="translate(412,34)"><circle r="8"/><text>2</text></g>
+          <g class="svg-step" data-step="direct_lambda-bedrock" transform="translate(345,134)"><circle r="8"/><text>3</text></g>
           <g class="svg-step" data-step="agent-memory_agentcore" transform="translate(165,98)"><circle r="8"/><text>3</text></g>
           <g class="svg-step" data-step="agent-memory_s3" transform="translate(168,125)"><circle r="8"/><text>3</text></g>
-          <g class="svg-step" data-step="agent-ssm_cognito" transform="translate(396,100)"><circle r="8"/><text>4</text></g>
+          <g class="svg-step" data-step="agent-ssm_cognito" transform="translate(343,140)"><circle r="8"/><text>4</text></g>
           <g class="svg-step" data-step="ssm_cognito-gateway" transform="translate(413,214)"><circle r="8"/><text>5</text></g>
           <g class="svg-step" data-step="agent-bedrock" transform="translate(248,134)"><circle r="8"/><text>6</text></g>
           <g class="svg-step" data-step="agent-local_tools" transform="translate(160,168)"><circle r="8"/><text>7</text></g>
@@ -299,6 +308,12 @@
             <rect width="155" height="44" />
             <text class="t1" x="10" y="19">🛡️ API Gateway v2</text>
             <text class="t2" x="10" y="34">JWT Authorizer + Rate</text>
+          </g>
+
+          <g class="svg-node" data-node="direct_lambda" transform="translate(356,68)">
+            <rect width="152" height="44" />
+            <text class="t1" x="10" y="19">⚡ Direct Lambda λ</text>
+            <text class="t2" x="10" y="34">256 MB · No Strands</text>
           </g>
 
           <g class="svg-node" data-node="memory_agentcore" transform="translate(12,68)">
@@ -454,7 +469,8 @@ function setMemory(m) {
 
 let LAST_TRACE = null, WF_TIMERS = [];
 const EDGE_PAIRS = [
-  ["user", "apigw"], ["apigw", "agent"], ["agent", "memory_agentcore"], ["agent", "memory_s3"],
+  ["user", "apigw"], ["apigw", "direct_lambda"], ["direct_lambda", "bedrock"],
+  ["apigw", "agent"], ["agent", "memory_agentcore"], ["agent", "memory_s3"],
   ["agent", "ssm_cognito"], ["ssm_cognito", "gateway"], ["agent", "bedrock"],
   ["agent", "local_tools"], ["agent", "kb_rag"], ["gateway", "attractions_lambda"], ["attractions_lambda", "dynamodb"]
 ];
@@ -708,13 +724,16 @@ $("sendBtn").onclick = async () => {
   addMessage("user", prompt);
   $("prompt").value = "";
   $("sendBtn").disabled = true;
-  resetWorkflow(["user", "apigw", "agent", "bedrock"]);
+  resetWorkflow(MODE === "direct" ? ["user", "apigw", "direct_lambda", "bedrock"] : ["user", "apigw", "agent", "bedrock"]);
   try {
-    const body = { action: "chat", tool_profile: MODE, prompt, memory_backend: MEMORY };
+    const endpoint = MODE === "direct" ? `${CFG.apiUrl}/direct` : `${CFG.apiUrl}/chat`;
+    const body = MODE === "direct"
+      ? { prompt }
+      : { action: "chat", tool_profile: MODE, prompt, memory_backend: MEMORY };
     const sid = $("sessionId").value.trim();
     if (MODE !== "direct" && MEMORY !== "none" && sid) body.session_id = sid;
 
-    const r = await fetch(`${CFG.apiUrl}/chat`, {
+    const r = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${TOKEN}` },
       body: JSON.stringify(body)

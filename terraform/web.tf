@@ -132,6 +132,30 @@ resource "aws_lambda_permission" "apigw_agent" {
   source_arn    = "${aws_apigatewayv2_api.chat.execution_arn}/*/*"
 }
 
+resource "aws_apigatewayv2_integration" "direct" {
+  api_id                 = aws_apigatewayv2_api.chat.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.lab["direct"].invoke_arn
+  payload_format_version = "2.0"
+  timeout_milliseconds   = 30000
+}
+
+resource "aws_apigatewayv2_route" "direct" {
+  api_id             = aws_apigatewayv2_api.chat.id
+  route_key          = "POST /direct"
+  target             = "integrations/${aws_apigatewayv2_integration.direct.id}"
+  authorization_type = "JWT"
+  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+}
+
+resource "aws_lambda_permission" "apigw_direct" {
+  statement_id  = "AllowAPIGatewayInvokeDirect"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.lab["direct"].function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.chat.execution_arn}/*/*"
+}
+
 # ------------------------------------------------------------
 # 3. ACM TLS Certificate (us-east-1) + Route 53 DNS Validation
 # ------------------------------------------------------------
