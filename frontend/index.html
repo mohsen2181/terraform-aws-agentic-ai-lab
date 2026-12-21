@@ -48,6 +48,7 @@
     }
     .choice:hover { border-color:var(--accent); }
     .choice.active { border-color:var(--accent); background:var(--accentBg); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent); }
+    .choice.disabled { opacity:.38; cursor:not-allowed; pointer-events:none; filter:grayscale(.5); }
     .choice strong { display:block; font-size:12.5px; margin-bottom:2px; }
     .choice small { display:block; font-size:11px; color:var(--muted); line-height:1.35; }
 
@@ -270,11 +271,20 @@ function updateSummary() {
 
 function setMode(m) {
   MODE = m;
+  const isDirect = m === "direct";
   document.querySelectorAll("#modeGrid .choice").forEach(el => el.classList.toggle("active", el.dataset.mode === m));
+  document.querySelectorAll("#memGrid .choice").forEach(el => {
+    const lock = isDirect && el.dataset.mem !== "none";
+    el.classList.toggle("disabled", lock);
+  });
+  $("sessionId").disabled = isDirect;
+  $("newSessBtn").disabled = isDirect;
+  if (isDirect) setMemory("none");
   updateSummary();
 }
 
 function setMemory(m) {
+  if (MODE === "direct" && m !== "none") return;
   MEMORY = m;
   document.querySelectorAll("#memGrid .choice").forEach(el => el.classList.toggle("active", el.dataset.mem === m));
   updateSummary();
