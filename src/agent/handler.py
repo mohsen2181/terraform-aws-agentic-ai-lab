@@ -195,6 +195,7 @@ def _run_agent(payload: dict) -> dict:
 
     start = time.monotonic()
     prior_messages = agentcore_memory.load_messages() if agentcore_memory else None
+    loaded_messages_count = len(prior_messages) if prior_messages else 0
 
     local_tools = []
     if tool_profile in ("local", "rag", "all"):
@@ -219,7 +220,7 @@ def _run_agent(payload: dict) -> dict:
             callback_handler=None,
         )
         if prior_messages:
-            agent_kwargs["messages"] = prior_messages
+            agent_kwargs["messages"] = list(prior_messages)
         agent = Agent(**agent_kwargs)
         return agent(prompt)
 
@@ -297,7 +298,7 @@ def _run_agent(payload: dict) -> dict:
         "memory": {
             "backend": mem["backend"],
             "enabled": mem["backend"] != "none",
-            "loaded_messages": len(prior_messages) if prior_messages else 0,
+            "loaded_messages": loaded_messages_count,
         },
         "metrics": {
             "total_cycles": metrics.get("total_cycles"),
