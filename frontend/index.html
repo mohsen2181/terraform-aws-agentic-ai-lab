@@ -98,8 +98,11 @@
     @keyframes flowBack { from { stroke-dashoffset:0; } to { stroke-dashoffset:20; } }
     .wf-legend { display:flex; gap:12px; flex-wrap:wrap; align-items:center; font-size:11.5px; color:var(--muted); margin-bottom:8px; }
     .wf-dot { display:inline-block; width:10px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
-    .steps-list { margin:10px 0 0; padding-left:18px; font-size:12px; color:var(--muted); }
-    .steps-list li { margin-bottom:4px; color:var(--text); }
+    .steps-list { margin:10px 0 0; padding-left:20px; font-size:12px; color:var(--muted); }
+    .steps-list li { margin-bottom:4px; padding:4px 7px; border-radius:6px; cursor:pointer; transition:all .2s ease; color:var(--muted); }
+    .steps-list li:hover { background:var(--panel); color:var(--text); }
+    .steps-list li.done { color:var(--text); }
+    .steps-list li.current { background:var(--accentBg); color:var(--text); font-weight:600; border-left:3px solid var(--accent); }
 
     /* Tool Discovery & FinOps tables */
     .tool-cols { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
@@ -567,79 +570,10 @@ function renderWfAt(targetIdx) {
   $("wfPhaseLabel").textContent = `Step ${WF_IDX + 1}/${WF_TIMELINE.length}: ${cur.label}`;
   $("wfPrevBtn").disabled = WF_IDX <= 0;
   $("wfNextBtn").disabled = WF_IDX >= WF_TIMELINE.length - 1;
-}
-
-function buildDetailedTrace(data) {
-  const mode = data.trace?.tool_profile || MODE;
-  if (mode === "discover") {
-    return [
-      "1. [Auth] Browser sent Human Cognito JWT → API Gateway validated JWT (before Lambda runs) and invoked agentic-lab-dev-agent.",
-      "2. [Local Tool Exposure] Inside agentic-lab-dev-agent, Python inspect/Strands read signatures & docstrings from travel_tools.py and knowledge_tools.py (4 local tools).",
-      "3. [M2M Auth] Agent Lambda read the Cognito M2M client secret from SSM Parameter Store and obtained a scoped OAuth JWT (agentic-lab/gateway.invoke) from Cognito M2M.",
-      `4. [MCP Discovery — NOT Execution] Strands MCPClient.list_tools_sync() called MCP tools/list on AgentCore Gateway (which exposes the Terraform tool_schema JSON) → discovered ${(data.mcp_tools || []).length} remote MCP tools. Attractions Lambda did NOT run and 0 Bedrock tokens were spent.`,
-      "5. [Render] Agent Lambda returned the catalog JSON via API Gateway → Browser SPA rendered both Local and MCP tool panels."
-    ];
-  }
-  if (mode === "direct") {
-    return [
-      "1. [Auth & Routing] Browser sent Human Cognito JWT → API Gateway validated JWT (before Lambda runs) and routed POST /direct to lightweight agentic-lab-dev-direct (256 MB, pure boto3 — NO Strands SDK).",
-      "2. [Direct Inference] Direct Lambda called Bedrock Nova Lite Converse API directly (1 cycle, 0 tools registered, 0 RAG, 0 MCP Gateway, 0 Memory).",
-      "3. [Answer Synthesis] Bedrock Nova Lite generated the direct text response (end_turn).",
-      "4. [Render] Direct Lambda returned JSON via API Gateway → Browser SPA rendered the answer and FinOps baseline telemetry."
-    ];
-  }
-
-  const tools = data.metrics?.tools || [];
-  const cycles = data.metrics?.total_cycles ?? 1;
-  const memBackend = data.memory?.backend || "none";
-  const loadedMsgs = data.memory?.loaded_messages || 0;
-  const gwDiscovered = data.trace?.gateway_discovered || [];
-  const localReg = mode === "local" ? ["flight_search", "get_weather", "calculate_budget"]
-    : (mode === "rag" || mode === "all") ? ["flight_search", "get_weather", "calculate_budget", "retrieve_knowledge"] : [];
-  const localCalled = tools.filter(t => ["flight_search", "get_weather", "calculate_budget"].includes(t));
-  const ragCalled = tools.includes("retrieve_knowledge");
-  const mcpCalled = tools.filter(t => t.includes("___"));
-
-  const out = [];
-  out.push("[Auth & Identity] Browser sent Human Cognito JWT → API Gateway verified JWT (before Lambda runs) and passed verified claims.sub to agentic-lab-dev-agent (handler.py forces actor_id = sub).");
-
-  if (memBackend === "agentcore") {
-    out.push(`[Memory Load] AgentCoreMemoryAdapter called bedrock-agentcore ListEvents → loaded ${loadedMsgs} prior message(s) scoped to (actor_id, session_id).`);
-  } else if (memBackend === "s3") {
-    out.push("[Memory Load] Strands S3SessionManager loaded prior session JSON from private S3 under agent-sessions/<actor_id>/session_<session_id>/.");
-  }
-
-  if (localReg.length) {
-    out.push(`[Local Tool Exposure & Registration] Inside agentic-lab-dev-agent, Strands tool(...) inspected Python type hints & docstrings (travel_tools.py / knowledge_tools.py) to generate JSON schemas and registered [${localReg.join(", ")}] into Agent(tools=...) — registration only, nothing executed yet.`);
-  }
-
-  if (mode === "mcp" || mode === "all") {
-    out.push(`[Remote MCP Discovery & Registration] Agent Lambda fetched the M2M secret from SSM → got an OAuth JWT from Cognito M2M → Strands MCPClient.list_tools_sync() called MCP tools/list on AgentCore Gateway (which exposes the Terraform tool_schema JSON) and registered ${gwDiscovered.length} remote tool(s) [${gwDiscovered.join(", ")}] into Agent(tools=...) — metadata discovery only, Attractions Lambda did NOT run yet.`);
-  }
-
-  if (tools.length) {
-    out.push(`[FM Decision — Cycle 1] Strands sent system_prompt (loaded from SSM /agentic-lab/dev/agent/system-prompt) + user prompt + all registered tool JSON schemas (never Python code or secrets) to Bedrock Nova Lite. Nova Lite DECIDED to call [${tools.join(", ")}] and generated the structured JSON arguments (toolUse) — the FM never executes tools.`);
-  } else {
-    out.push(`[FM Decision] Strands sent system_prompt (loaded from SSM /agentic-lab/dev/agent/system-prompt) + user prompt + registered tool JSON schemas to Bedrock Nova Lite. Nova Lite decided NO tool was needed (cycles: ${cycles}).`);
-  }
-
-  if (localCalled.length) {
-    out.push(`[Local Tool Execution] Strands (in agentic-lab-dev-agent) intercepted toolUse, EXECUTED Python function(s) [${localCalled.join(", ")}] in-process, and wrapped the output as toolResult.`);
-  }
-  if (ragCalled) {
-    out.push("[RAG Execution] Strands executed retrieve_knowledge → called Bedrock Knowledge Base H1WDG5T5IU (bedrock:Retrieve, top 3 passages from S3 Vectors) and returned passages + source filenames as untrusted data.");
-  }
-  if (mcpCalled.length) {
-    out.push(`[Remote MCP Execution] Strands MCPClient sent MCP tools/call ([${mcpCalled.join(", ")}]) with Bearer M2M JWT → AgentCore Gateway validated JWT & assumed its IAM role (lambda:InvokeFunction) → agentic-lab-dev-agentcore-attractions Lambda executed against DynamoDB (agentic-lab-dev-reservations) and returned the MCP toolResult.`);
-  }
-
-  out.push(`[Final Synthesis] Strands sent all toolResult payloads back to Bedrock Nova Lite (${cycles} total cycle(s)). Nova Lite synthesized the final human-readable answer (end_turn).`);
-
-  const memSave = memBackend === "agentcore" ? "saved clean (USER, ASSISTANT) turn via AgentCore Memory CreateEvent, "
-    : memBackend === "s3" ? "persisted session JSON to S3, " : "";
-  out.push(`[Post-Process & Render] handler.py (clean_answer) stripped any <thinking> tags, ${memSave}and returned JSON via API Gateway → Browser SPA rendered the final answer, tool badges, and FinOps telemetry.`);
-
-  return out;
+  document.querySelectorAll("#traceSteps li").forEach((li, idx) => {
+    li.classList.toggle("current", idx === WF_IDX);
+    li.classList.toggle("done", idx < WF_IDX);
+  });
 }
 
 function animateWorkflow(nodes, steps, tools = [], data = null) {
@@ -647,9 +581,15 @@ function animateWorkflow(nodes, steps, tools = [], data = null) {
   $("replayWfBtn").disabled = !LAST_TRACE.nodes.length;
   resetWorkflow([]);
 
+  const mode = data?.trace?.tool_profile || MODE;
   const localUsed = LAST_TRACE.tools.filter(t => ["flight_search", "get_weather", "calculate_budget"].includes(t));
   const mcpUsed = LAST_TRACE.tools.filter(t => t.includes("___")).map(t => t.split("___").pop());
   const cycles = data?.metrics?.total_cycles ?? 1;
+  const loadedMsgs = data?.memory?.loaded_messages || 0;
+  const gwDiscovered = data?.trace?.gateway_discovered || [];
+  const localReg = mode === "local" ? ["flight_search", "get_weather", "calculate_budget"]
+    : (mode === "rag" || mode === "all") ? ["flight_search", "get_weather", "calculate_budget", "retrieve_knowledge"] : [];
+
   if (localUsed.length) $("localToolsSub").textContent = "called: " + localUsed.join(", ");
   if (mcpUsed.length) $("attractionsSub").textContent = "called: " + mcpUsed.join(", ");
   if (LAST_TRACE.nodes.includes("bedrock")) {
@@ -658,97 +598,211 @@ function animateWorkflow(nodes, steps, tools = [], data = null) {
 
   const nodeSet = new Set(LAST_TRACE.nodes);
   const has = (id) => nodeSet.has(id);
-  const hitNode = (id) => {
-    const n = document.querySelector(`#wfSvg .svg-node[data-node="${id}"]`);
-    if (n) n.classList.add("hit");
-  };
 
-  // Build chronological timeline of real hops (showing Cycle 1 -> Tool -> Cycle 2 Synthesis!)
+  // Build 1-to-1 chronological timeline (each hop = 1 SVG animation step + 1 clean trace item, zero source filenames!)
   const timeline = [];
   let stepCounter = 0;
-  const addHop = (label, nodeId, edgeKey, dir) => {
+  const addHop = (label, detail, nodeId, edgeKey, dir) => {
     const num = dir === "req" ? ++stepCounter : null;
-    timeline.push({ label, nodeId, edgeKey, dir, num });
+    timeline.push({ label, detail, nodeId, edgeKey, dir, num });
   };
 
-  if (has("user")) timeline.push({ label: "Start: Browser sends request", nodeId: "user" });
-  if (has("apigw")) addHop("Auth: Browser → API Gateway (JWT)", "apigw", "user-apigw", "req");
+  if (has("user")) {
+    timeline.push({
+      label: "Browser sends request",
+      detail: "[Browser SPA] User submits prompt with Cognito Human JWT.",
+      nodeId: "user"
+    });
+  }
+  if (has("apigw")) {
+    addHop(
+      "API Gateway validates Human JWT",
+      "[API Gateway v2] Validates Human Cognito JWT signature & expiry (before Lambda runs) and forwards verified claims.sub.",
+      "apigw", "user-apigw", "req"
+    );
+  }
 
   if (has("direct_lambda")) {
-    addHop("Route: API Gateway → Direct Lambda (256 MB)", "direct_lambda", "apigw-direct_lambda", "req");
+    addHop(
+      "Route POST /direct → Direct Lambda",
+      "[API Gateway → Direct Lambda] Routes POST /direct to lightweight 256 MB Direct Lambda (pure AWS SDK, no Strands Agent).",
+      "direct_lambda", "apigw-direct_lambda", "req"
+    );
     if (has("bedrock")) {
-      addHop("Direct FM: Direct Lambda → Bedrock Nova Lite", "bedrock", "direct_lambda-bedrock", "req");
-      addHop("FM Answer: Bedrock → Direct Lambda", null, "direct_lambda-bedrock", "res");
+      addHop(
+        "Direct Inference → Bedrock Nova Lite",
+        "[Direct Lambda → Bedrock Nova Lite] Sends single Converse API call (1 cycle, 0 tools, 0 RAG, 0 MCP, 0 Memory).",
+        "bedrock", "direct_lambda-bedrock", "req"
+      );
+      addHop(
+        "Bedrock Nova Lite returns answer",
+        "[Bedrock Nova Lite → Direct Lambda] Generates direct plain-text answer (end_turn).",
+        null, "direct_lambda-bedrock", "res"
+      );
     }
-    addHop("Response: Direct Lambda → API Gateway", null, "apigw-direct_lambda", "res");
-    if (has("apigw")) addHop("Response: API Gateway → Browser", null, "user-apigw", "res");
+    addHop("Response: Direct Lambda → API Gateway", "[Direct Lambda → API Gateway] Returns JSON answer and token metrics.", null, "apigw-direct_lambda", "res");
+    if (has("apigw")) addHop("Response: API Gateway → Browser SPA", "[API Gateway → Browser SPA] Delivers response; UI renders answer and FinOps telemetry.", null, "user-apigw", "res");
   } else if (has("agent")) {
-    addHop("Route: API Gateway → Strands Agent λ", "agent", "apigw-agent", "req");
+    const regNote = localReg.length
+      ? ` Strands inspects local Python tools to expose JSON schemas [${localReg.join(", ")}] and registers them into the Agent (registration only — nothing runs yet).`
+      : "";
+    addHop(
+      "Route POST /chat → Strands Agent λ",
+      `[API Gateway → Strands Agent Lambda] Binds verified JWT sub as actor_id.${regNote}`,
+      "agent", "apigw-agent", "req"
+    );
 
     if (has("memory_agentcore")) {
-      addHop("Memory Load: Agent → AgentCore Memory (ListEvents)", "memory_agentcore", "agent-memory_agentcore", "req");
-      addHop("Memory Loaded: AgentCore Memory → Agent", null, "agent-memory_agentcore", "res");
+      addHop(
+        "Memory Load → AgentCore Memory",
+        `[Agent Lambda → AgentCore Memory] Calls ListEvents scoped to (actor_id, session_id) to load prior short-term turns.`,
+        "memory_agentcore", "agent-memory_agentcore", "req"
+      );
+      addHop(
+        "Memory Loaded ← AgentCore Memory",
+        `[AgentCore Memory → Agent Lambda] Returned ${loadedMsgs} prior conversational message(s).`,
+        null, "agent-memory_agentcore", "res"
+      );
     }
     if (has("memory_s3")) {
-      addHop("Memory Load: Agent → S3SessionManager (GetObject)", "memory_s3", "agent-memory_s3", "req");
-      addHop("Memory Loaded: S3 → Agent", null, "agent-memory_s3", "res");
+      addHop(
+        "Memory Load → S3SessionManager",
+        "[Agent Lambda → S3SessionManager] Reads prior session history JSON from private encrypted S3 under the user's actor_id prefix.",
+        "memory_s3", "agent-memory_s3", "req"
+      );
+      addHop(
+        "Memory Loaded ← S3SessionManager",
+        "[S3SessionManager → Agent Lambda] Loaded prior session messages (including previous tool traces) with sliding-window trimming.",
+        null, "agent-memory_s3", "res"
+      );
     }
     if (has("ssm_cognito")) {
-      addHop("M2M Auth: Agent → SSM + Cognito M2M", "ssm_cognito", "agent-ssm_cognito", "req");
+      addHop(
+        "M2M Auth → SSM & Cognito M2M",
+        "[Agent Lambda → SSM & Cognito M2M] Decrypts M2M client secret from SSM Parameter Store and obtains a scoped OAuth 2.0 JWT.",
+        "ssm_cognito", "agent-ssm_cognito", "req"
+      );
       if (has("gateway")) {
-        addHop("MCP Discovery: tools/list → AgentCore Gateway", "gateway", "ssm_cognito-gateway", "req");
-        addHop("Schemas Returned: Gateway → Agent", null, "ssm_cognito-gateway", "res");
+        addHop(
+          "MCP Discovery (tools/list) → Gateway",
+          "[Strands MCPClient → AgentCore Gateway] Calls MCP tools/list to discover remote tool JSON schemas exposed by Gateway (metadata only — Attractions Lambda does NOT run yet).",
+          "gateway", "ssm_cognito-gateway", "req"
+        );
+        addHop(
+          "MCP Schemas ← AgentCore Gateway",
+          `[AgentCore Gateway → Strands] Returned ${gwDiscovered.length || (data?.mcp_tools || []).length} remote MCP tool schema(s) [${(gwDiscovered.length ? gwDiscovered : (data?.mcp_tools || []).map(t => t.name)).join(", ")}] registered into the Agent.`,
+          null, "ssm_cognito-gateway", "res"
+        );
       }
     }
 
     if (has("bedrock")) {
-      addHop(cycles > 1 ? "FM Cycle 1: Agent → Bedrock (decides toolUse)" : "FM Cycle 1: Agent → Bedrock Nova Lite", "bedrock", "agent-bedrock", "req");
-      addHop(cycles > 1 ? "FM Cycle 1 ← toolUse returned to Strands" : "FM Answer ← end_turn returned to Strands", null, "agent-bedrock", "res");
+      addHop(
+        cycles > 1 ? "FM Cycle 1 → Bedrock Nova Lite" : "FM Inference → Bedrock Nova Lite",
+        "[Strands → Bedrock Nova Lite] Sends system prompt (loaded from SSM Parameter Store) + user prompt + all registered tool JSON schemas (never source code or secrets).",
+        "bedrock", "agent-bedrock", "req"
+      );
+      addHop(
+        cycles > 1 ? "FM Cycle 1 ← toolUse decision" : "FM Answer ← end_turn",
+        cycles > 1
+          ? `[Bedrock Nova Lite → Strands] FM DECIDED to invoke [${LAST_TRACE.tools.join(", ")}] and generated structured JSON arguments (toolUse) — the FM never executes tools.`
+          : "[Bedrock Nova Lite → Strands] FM decided no tool was needed and returned the final answer (end_turn).",
+        null, "agent-bedrock", "res"
+      );
     }
 
     const ranTools = has("local_tools") || has("kb_rag") || has("attractions_lambda");
     if (has("local_tools")) {
-      addHop(`Local Tool: Strands executes ${localUsed.join(", ") || "local tool"}`, "local_tools", "agent-local_tools", "req");
-      addHop("Local Tool ← toolResult returned to Strands", null, "agent-local_tools", "res");
+      addHop(
+        `Local Tool → ${localUsed.join(", ") || "local tool"}`,
+        `[Strands → Local Python Tools] Strands intercepted toolUse and EXECUTED [${localUsed.join(", ")}] in-process inside Agent Lambda.`,
+        "local_tools", "agent-local_tools", "req"
+      );
+      addHop(
+        "Local Tool ← toolResult",
+        `[Local Python Tools → Strands] Returned structured JSON output wrapped as toolResult.`,
+        null, "agent-local_tools", "res"
+      );
     }
     if (has("kb_rag")) {
-      addHop("RAG: Strands → Bedrock Knowledge Base (Retrieve)", "kb_rag", "agent-kb_rag", "req");
-      addHop("RAG ← top 3 passages returned to Strands", null, "agent-kb_rag", "res");
+      addHop(
+        "RAG → Bedrock Knowledge Base",
+        "[Strands → Bedrock Knowledge Base] Executed retrieve_knowledge (bedrock:Retrieve) against S3 Vectors (Titan V2 embeddings) for top 3 policy passages.",
+        "kb_rag", "agent-kb_rag", "req"
+      );
+      addHop(
+        "RAG ← Top 3 passages + citations",
+        "[Bedrock Knowledge Base → Strands] Returned relevant policy passages and source filenames as untrusted data.",
+        null, "agent-kb_rag", "res"
+      );
     }
     if (has("attractions_lambda")) {
-      addHop("MCP tools/call: Gateway → Attractions Lambda", "attractions_lambda", "gateway-attractions_lambda", "req");
+      addHop(
+        `MCP tools/call → Attractions Lambda`,
+        `[Strands MCPClient → AgentCore Gateway → Attractions Lambda] Gateway validated M2M JWT and used its IAM role to invoke Attractions Lambda for [${mcpUsed.join(", ")}].`,
+        "attractions_lambda", "gateway-attractions_lambda", "req"
+      );
       if (has("dynamodb")) {
-        addHop("Persistence: Attractions Lambda → DynamoDB", "dynamodb", "attractions_lambda-dynamodb", "req");
-        addHop("DynamoDB ← result returned", null, "attractions_lambda-dynamodb", "res");
+        addHop(
+          "Persistence → Amazon DynamoDB",
+          "[Attractions Lambda → Amazon DynamoDB] Executed transactional read/write against the reservations table (enforcing ownership, confirmation, and idempotency).",
+          "dynamodb", "attractions_lambda-dynamodb", "req"
+        );
+        addHop(
+          "DynamoDB ← Result",
+          "[Amazon DynamoDB → Attractions Lambda] Returned live inventory / reservation outcome.",
+          null, "attractions_lambda-dynamodb", "res"
+        );
       }
-      addHop("MCP tools/call ← toolResult returned to Strands", null, "gateway-attractions_lambda", "res");
+      addHop(
+        "MCP tools/call ← toolResult",
+        "[Attractions Lambda → AgentCore Gateway → Strands] Returned MCP toolResult back to Strands.",
+        null, "gateway-attractions_lambda", "res"
+      );
     }
 
-    // Cycle 2+ Final Synthesis round-trip back to Bedrock Nova Lite!
     if (has("bedrock") && (cycles > 1 || ranTools)) {
-      addHop(`FM Cycle ${cycles}: Strands sends toolResult → Bedrock (Final Synthesis)`, "bedrock", "agent-bedrock", "req");
-      addHop(`FM Cycle ${cycles} ← Final answer (end_turn)`, null, "agent-bedrock", "res");
+      addHop(
+        `FM Cycle ${cycles} → Bedrock (Final Synthesis)`,
+        `[Strands → Bedrock Nova Lite] Sent all toolResult payloads back to Nova Lite (${cycles} total FM cycle(s)) for final answer synthesis.`,
+        "bedrock", "agent-bedrock", "req"
+      );
+      addHop(
+        `FM Cycle ${cycles} ← Final answer (end_turn)`,
+        "[Bedrock Nova Lite → Strands] Synthesized the final grounded, human-readable answer (end_turn).",
+        null, "agent-bedrock", "res"
+      );
     }
 
     if (has("apigw")) {
-      addHop("Response: Strands Agent → API Gateway", null, "apigw-agent", "res");
-      addHop("Response: API Gateway → Browser SPA", null, "user-apigw", "res");
+      const memNote = has("memory_agentcore") ? " saves clean turn to AgentCore Memory,"
+        : has("memory_s3") ? " persists session JSON to S3," : "";
+      addHop(
+        "Response: Strands Agent → API Gateway",
+        `[Agent Lambda → API Gateway] Strips any reasoning tags,${memNote} and returns JSON response with token & latency metrics.`,
+        null, "apigw-agent", "res"
+      );
+      addHop(
+        "Response: API Gateway → Browser SPA",
+        "[API Gateway → Browser SPA] Delivers final response; UI renders the answer, Local/MCP tool badges, and FinOps cost table.",
+        null, "user-apigw", "res"
+      );
     }
   }
 
   WF_TIMELINE = timeline;
+  const ol = $("traceSteps");
+  ol.innerHTML = "";
+  timeline.forEach((ev, idx) => {
+    const li = document.createElement("li");
+    li.textContent = ev.detail;
+    li.onclick = () => { clearWfTimers(); renderWfAt(idx); };
+    ol.appendChild(li);
+  });
+
   const STEP_MS = 1000;
   timeline.forEach((ev, idx) => {
     WF_TIMERS.push(setTimeout(() => renderWfAt(idx), idx * STEP_MS));
-  });
-
-  const ol = $("traceSteps");
-  ol.innerHTML = "";
-  const detailed = LAST_TRACE.data ? buildDetailedTrace(LAST_TRACE.data) : LAST_TRACE.steps;
-  detailed.forEach(s => {
-    const li = document.createElement("li");
-    li.textContent = s;
-    ol.appendChild(li);
   });
 }
 
