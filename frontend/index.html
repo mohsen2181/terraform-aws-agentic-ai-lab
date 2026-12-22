@@ -697,9 +697,14 @@ function animateWorkflow(nodes, steps, tools = [], data = null) {
     }
 
     if (has("bedrock")) {
+      const memCtx = has("memory_agentcore")
+        ? `AgentCore Memory history (${loadedMsgs} loaded message(s)) + `
+        : has("memory_s3")
+          ? "S3SessionManager session history + "
+          : "";
       addHop(
         cycles > 1 ? "FM Cycle 1 → Bedrock Nova Lite" : "FM Inference → Bedrock Nova Lite",
-        "[Strands → Bedrock Nova Lite] Sends system prompt (loaded from SSM Parameter Store) + user prompt + all registered tool JSON schemas (never source code or secrets).",
+        `[Strands → Bedrock Nova Lite] Sends system prompt (loaded from SSM Parameter Store) + ${memCtx}user prompt + all registered tool JSON schemas (never source code or secrets).`,
         "bedrock", "agent-bedrock", "req"
       );
       addHop(
