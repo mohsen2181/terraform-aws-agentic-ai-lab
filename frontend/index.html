@@ -337,7 +337,7 @@
           <g class="svg-node" data-node="bedrock" transform="translate(185,156)">
             <rect width="150" height="44" />
             <text class="t1" x="10" y="19">🧠 Bedrock Nova Lite</text>
-            <text class="t2" x="10" y="34">us.amazon.nova-lite-v1</text>
+            <text id="bedrockSub" class="t2" x="10" y="34">us.amazon.nova-lite-v1</text>
           </g>
 
           <g class="svg-node" data-node="local_tools" transform="translate(12,224)">
@@ -492,6 +492,7 @@ function resetWorkflow(pulseNodes = []) {
   document.querySelectorAll("#wfSvg .svg-step").forEach(s => s.classList.remove("active", "res"));
   $("localToolsSub").textContent = "flights / NWS / budget";
   $("attractionsSub").textContent = "list / reserve / cancel";
+  $("bedrockSub").textContent = "us.amazon.nova-lite-v1";
   $("wfPhaseLabel").textContent = pulseNodes.length ? "Sending Request → ..." : "Idle";
 }
 
@@ -599,41 +600,108 @@ function animateWorkflow(nodes, steps, tools = [], data = null) {
   LAST_TRACE = { nodes: nodes || [], steps: steps || [], tools: tools || [], data };
   $("replayWfBtn").disabled = !LAST_TRACE.nodes.length;
   resetWorkflow([]);
+
   const localUsed = LAST_TRACE.tools.filter(t => ["flight_search", "get_weather", "calculate_budget"].includes(t));
   const mcpUsed = LAST_TRACE.tools.filter(t => t.includes("___")).map(t => t.split("___").pop());
+  const cycles = data?.metrics?.total_cycles ?? 1;
   if (localUsed.length) $("localToolsSub").textContent = "called: " + localUsed.join(", ");
   if (mcpUsed.length) $("attractionsSub").textContent = "called: " + mcpUsed.join(", ");
+  if (LAST_TRACE.nodes.includes("bedrock")) {
+    $("bedrockSub").textContent = cycles > 1 ? `nova-lite · ${cycles}× FM cycles` : "nova-lite · 1× FM cycle";
+  }
+
   const nodeSet = new Set(LAST_TRACE.nodes);
-  const activeEdges = EDGE_PAIRS.filter(([a, b]) => nodeSet.has(a) && nodeSet.has(b)).map(([a, b]) => `${a}-${b}`);
-  const edgeStepMap = {};
-  activeEdges.forEach((k, i) => { edgeStepMap[k] = i + 1; });
+  const has = (id) => nodeSet.has(id);
+  const hitNode = (id) => {
+    const n = document.querySelector(`#wfSvg .svg-node[data-node="${id}"]`);
+    if (n) n.classList.add("hit");
+  };
 
-  // Phase 1: Outbound Request (→) — unhurried 900ms per hop
-  const REQ_STEP_MS = 900;
-  const RES_STEP_MS = 800;
-  const PAUSE_MS = 1200;
+  // Build chronological timeline of real hops (showing Cycle 1 -> Tool -> Cycle 2 Synthesis!)
+  const timeline = [];
+  let stepCounter = 0;
+  const addHop = (label, nodeId, edgeKey, dir) => {
+    const num = dir === "req" ? ++stepCounter : null;
+    timeline.push({ label, nodeId, edgeKey, dir, num });
+  };
 
-  $("wfPhaseLabel").textContent = "1/2 Request Flow (→)";
-  LAST_TRACE.nodes.forEach((id, idx) => {
+  if (has("user")) timeline.push({ label: "Start: Browser sends request", nodeId: "user" });
+  if (has("apigw")) addHop("Auth: Browser → API Gateway (JWT)", "apigw", "user-apigw", "req");
+
+  if (has("direct_lambda")) {
+    addHop("Route: API Gateway → Direct Lambda (256 MB)", "direct_lambda", "apigw-direct_lambda", "req");
+    if (has("bedrock")) {
+      addHop("Direct FM: Direct Lambda → Bedrock Nova Lite", "bedrock", "direct_lambda-bedrock", "req");
+      addHop("FM Answer: Bedrock → Direct Lambda", null, "direct_lambda-bedrock", "res");
+    }
+    addHop("Response: Direct Lambda → API Gateway", null, "apigw-direct_lambda", "res");
+    if (has("apigw")) addHop("Response: API Gateway → Browser", null, "user-apigw", "res");
+  } else if (has("agent")) {
+    addHop("Route: API Gateway → Strands Agent λ", "agent", "apigw-agent", "req");
+
+    if (has("memory_agentcore")) {
+      addHop("Memory Load: Agent → AgentCore Memory (ListEvents)", "memory_agentcore", "agent-memory_agentcore", "req");
+      addHop("Memory Loaded: AgentCore Memory → Agent", null, "agent-memory_agentcore", "res");
+    }
+    if (has("memory_s3")) {
+      addHop("Memory Load: Agent → S3SessionManager (GetObject)", "memory_s3", "agent-memory_s3", "req");
+      addHop("Memory Loaded: S3 → Agent", null, "agent-memory_s3", "res");
+    }
+    if (has("ssm_cognito")) {
+      addHop("M2M Auth: Agent → SSM + Cognito M2M", "ssm_cognito", "agent-ssm_cognito", "req");
+      if (has("gateway")) {
+        addHop("MCP Discovery: tools/list → AgentCore Gateway", "gateway", "ssm_cognito-gateway", "req");
+        addHop("Schemas Returned: Gateway → Agent", null, "ssm_cognito-gateway", "res");
+      }
+    }
+
+    if (has("bedrock")) {
+      addHop(cycles > 1 ? "FM Cycle 1: Agent → Bedrock (decides toolUse)" : "FM Cycle 1: Agent → Bedrock Nova Lite", "bedrock", "agent-bedrock", "req");
+      addHop(cycles > 1 ? "FM Cycle 1 ← toolUse returned to Strands" : "FM Answer ← end_turn returned to Strands", null, "agent-bedrock", "res");
+    }
+
+    const ranTools = has("local_tools") || has("kb_rag") || has("attractions_lambda");
+    if (has("local_tools")) {
+      addHop(`Local Tool: Strands executes ${localUsed.join(", ") || "local tool"}`, "local_tools", "agent-local_tools", "req");
+      addHop("Local Tool ← toolResult returned to Strands", null, "agent-local_tools", "res");
+    }
+    if (has("kb_rag")) {
+      addHop("RAG: Strands → Bedrock Knowledge Base (Retrieve)", "kb_rag", "agent-kb_rag", "req");
+      addHop("RAG ← top 3 passages returned to Strands", null, "agent-kb_rag", "res");
+    }
+    if (has("attractions_lambda")) {
+      addHop("MCP tools/call: Gateway → Attractions Lambda", "attractions_lambda", "gateway-attractions_lambda", "req");
+      if (has("dynamodb")) {
+        addHop("Persistence: Attractions Lambda → DynamoDB", "dynamodb", "attractions_lambda-dynamodb", "req");
+        addHop("DynamoDB ← result returned", null, "attractions_lambda-dynamodb", "res");
+      }
+      addHop("MCP tools/call ← toolResult returned to Strands", null, "gateway-attractions_lambda", "res");
+    }
+
+    // Cycle 2+ Final Synthesis round-trip back to Bedrock Nova Lite!
+    if (has("bedrock") && (cycles > 1 || ranTools)) {
+      addHop(`FM Cycle ${cycles}: Strands sends toolResult → Bedrock (Final Synthesis)`, "bedrock", "agent-bedrock", "req");
+      addHop(`FM Cycle ${cycles} ← Final answer (end_turn)`, null, "agent-bedrock", "res");
+    }
+
+    if (has("apigw")) {
+      addHop("Response: Strands Agent → API Gateway", null, "apigw-agent", "res");
+      addHop("Response: API Gateway → Browser SPA", null, "user-apigw", "res");
+    }
+  }
+
+  const STEP_MS = 850;
+  timeline.forEach((ev, idx) => {
     WF_TIMERS.push(setTimeout(() => {
-      const n = document.querySelector(`#wfSvg .svg-node[data-node="${id}"]`);
-      if (n) n.classList.add("hit");
-      activeEdges.filter(k => k.endsWith("-" + id)).forEach(k => setEdgeState(k, "req", edgeStepMap[k]));
-    }, idx * REQ_STEP_MS));
+      $("wfPhaseLabel").textContent = ev.label;
+      if (ev.nodeId) hitNode(ev.nodeId);
+      if (ev.edgeKey) setEdgeState(ev.edgeKey, ev.dir, ev.num);
+    }, idx * STEP_MS));
   });
 
-  // Phase 2: Return Response (←) — 800ms per hop after a clear pause
-  const resStart = LAST_TRACE.nodes.length * REQ_STEP_MS + PAUSE_MS;
   WF_TIMERS.push(setTimeout(() => {
-    $("wfPhaseLabel").textContent = "2/2 Response Flow (←)";
-    [...activeEdges].reverse().forEach((k, idx) => {
-      WF_TIMERS.push(setTimeout(() => setEdgeState(k, "res", edgeStepMap[k]), idx * RES_STEP_MS));
-    });
-  }, resStart));
-
-  WF_TIMERS.push(setTimeout(() => {
-    $("wfPhaseLabel").textContent = `Completed (${LAST_TRACE.nodes.length} AWS components)`;
-  }, resStart + activeEdges.length * RES_STEP_MS + 400));
+    $("wfPhaseLabel").textContent = `Completed (${LAST_TRACE.nodes.length} AWS components · ${cycles}× FM cycle${cycles === 1 ? "" : "s"})`;
+  }, timeline.length * STEP_MS + 350));
 
   const ol = $("traceSteps");
   ol.innerHTML = "";
