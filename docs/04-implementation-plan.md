@@ -17,7 +17,7 @@
 | **Phase 5** | AgentCore Runtime vs. Lambda hosting comparison | **Deployed & Verified** | Live cold/warm benchmark & FinOps verdict recorded (see Section 4) |
 | **Phase 6** | Transactional MCP tools (`reserve_ticket`, `cancel_ticket`) + DynamoDB | **Deployed & Verified** | Live confirmation, idempotency, anti-oversell & owner isolation passed (see Section 5) |
 | **Phase 7** | Web & API Layer (Cognito Human Auth, API Gateway JWT, S3/CloudFront, Custom Domain + ACM) | **Deployed & Verified** | Live at `https://awsagenticai.mycloudhomelab.click` (`401` unauth / `200` Human JWT passed; see Section 6) |
-| **Phase 8** | FinOps, Benchmarking, Observability & Optional Dynamic Tool Discovery | **Partial** | Controlled benchmark suite, Budgets, alarms |
+| **Phase 8** | FinOps, Benchmarking, Observability & Optional Dynamic Tool Discovery | **Complete** | AWS Budget ($10/mo), 7 CloudWatch alarms, Dashboard, 5-mode benchmark, 0-leak log audit |
 
 ---
 
@@ -279,6 +279,21 @@ Produce controlled cost/quality/latency benchmarks and operational guardrails.
    - Verify PII/prompt/secret redaction in structured JSON logs.
 3. **Optional Remote State Migration:**
    - Migrate local `terraform.tfstate` to an encrypted, versioned S3 backend if moving beyond single-VM lab usage.
+
+---
+
+### Phase 8 — Completed Live Verification & 5-Mode FinOps Benchmark
+- **Terraform (`terraform/observability.tf`):** Deployed `agentic-lab-dev-monthly-budget` ($10/mo USD; 80% actual, 100% actual, 100% forecasted), SNS topic `agentic-lab-dev-alerts` (least-privilege policy), **7 CloudWatch Standard Alarms** (all verified `OK`, including `agent-lambda-high-duration` `p95 > 15s` runaway-loop guardrail), and CloudWatch Dashboard `agentic-lab-dev-observability` — **$0.00/month** in AWS Free Tier.
+- **Log Hygiene Audit (`./scripts/test-phase8-observability.sh`):** Verified **0** sensitive token/secret matches across `agentic-lab-dev-agent`, `agentic-lab-dev-direct`, and `agentic-lab-dev-agentcore-attractions` CloudWatch log groups.
+- **Controlled 5-Mode Warm Benchmark (`python3 scripts/benchmark.py --repeat 1`):**
+
+| Mode | FM Cycles | Input Tokens | Output Tokens | Total Tokens | Warm p50 (ms) | Est. USD / 1k req | Tools Called |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `direct` | 1 | 31 | 23 | 54 | 828 | $0.007 | none |
+| `local` | 2 | 2,143 | 144 | 2,287 | 1,604 | $0.163 | `calculate_budget` |
+| `rag` | 2 | 2,378 | 133 | 2,511 | 1,927 | $0.175 | `retrieve_knowledge` |
+| `mcp` | 2 | 2,023 | 134 | 2,157 | 2,859 | $0.154 | `attractions___list_attractions` |
+| `all` | 3 | 5,002 | 193 | 5,195 | 4,276 | $0.346 | `retrieve_knowledge`, `attractions___list_attractions` |
 
 ---
 

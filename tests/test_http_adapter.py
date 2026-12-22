@@ -88,5 +88,18 @@ class HttpAdapterTests(unittest.TestCase):
             parse_http_api_event(event)
 
 
+    def test_clean_answer_deduplicates_consecutive_paragraphs(self):
+        dup = (
+            'The corporate hotel allowance is USD 180 per night.\n\n'
+            'The corporate hotel allowance is USD 180 per night.'
+        )
+        self.assertEqual(
+            clean_answer(dup),
+            'The corporate hotel allowance is USD 180 per night.',
+        )
+        tagged = '<finalAnswer>Cap is $180.</finalAnswer>\n\nCap is $180.'
+        self.assertEqual(clean_answer(tagged), 'Cap is $180.')
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -68,9 +68,16 @@ def http_json_response(status_code: int, payload: dict) -> dict:
 
 
 def clean_answer(raw_text: str) -> str:
-    """Strip reasoning traces and guarantee a non-empty user-facing fallback."""
+    """Strip reasoning traces, collapse exact duplicate consecutive paragraphs, and guarantee a non-empty fallback."""
     cleaned = re.sub(r"<thinking>.*?(?:</thinking>|$)", "", str(raw_text), flags=re.S | re.I).strip()
     cleaned = re.sub(r"</?finalAnswer\s*>", "", cleaned, flags=re.I).strip()
+    if cleaned:
+        paragraphs = [part.strip() for part in re.split(r"\n\s*\n", cleaned) if part.strip()]
+        deduped = []
+        for para in paragraphs:
+            if not deduped or para != deduped[-1]:
+                deduped.append(para)
+        cleaned = "\n\n".join(deduped)
     if not cleaned:
         return (
             "I couldn't produce a final answer for that request "
