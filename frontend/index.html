@@ -482,8 +482,8 @@ const EDGE_PAIRS = [
 
 function clearWfTimers() { WF_TIMERS.forEach(t => clearTimeout(t)); WF_TIMERS = []; }
 
-function resetWorkflow(pulseNodes = []) {
-  clearWfTimers();
+function resetWorkflow(pulseNodes = [], keepTimers = false) {
+  if (!keepTimers) clearWfTimers();
   document.querySelectorAll("#wfSvg .svg-node").forEach(n => {
     n.classList.remove("hit", "running");
     if (pulseNodes.includes(n.dataset.node)) n.classList.add("running");
@@ -541,7 +541,7 @@ function setEdgeState(key, state, stepNum) {
 function renderWfAt(targetIdx) {
   if (!WF_TIMELINE.length) return;
   WF_IDX = Math.max(0, Math.min(WF_TIMELINE.length - 1, targetIdx));
-  resetWorkflow([]);
+  resetWorkflow([], true);
   const localUsed = (LAST_TRACE?.tools || []).filter(t => ["flight_search", "get_weather", "calculate_budget"].includes(t));
   const mcpUsed = (LAST_TRACE?.tools || []).filter(t => t.includes("___")).map(t => t.split("___").pop());
   const cycles = LAST_TRACE?.data?.metrics?.total_cycles ?? 1;
